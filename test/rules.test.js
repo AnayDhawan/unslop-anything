@@ -373,6 +373,7 @@ const hostile = [
   ["decorative-numbering", "js", repeat(">(0", 300000)],
   ["gradient-text", "js", repeat("<Title variant=\"gradient\" ", 300000)],
   ["breadcrumbs-in-app", "web", repeat("<nz-breadcrumb-", 300000)],
+  ["count-up", "js", repeat("<CountUp startVal={", 300000)],
 ];
 for (const [ruleId, stack, source, file] of hostile) {
   test(`${ruleId} (${stack}) stays fast on hostile input of ${source.length} characters`, () => {
@@ -1059,9 +1060,12 @@ test("count-up flags numbers that tick up from zero on load, not live changes", 
     "const rounded = useTransform(count, Math.round);",
     "const display = useTransform(count, (v) => Math.round(v));",
     "useEffect(() => { animate(0, total, { duration: 2, onUpdate: (v) => setShown(v) }); }, []);",
+    "<CountTo startVal={0} endVal={total} />",
   ]) assert.ok(flags("count-up", src, "Stats.tsx"), src);
   for (const src of [
     "<CountUp start={prev} end={total} />",
+    "<CountTo startVal={prev} endVal={total} />",
+    "<CountTo startVal={50} endVal={100} />",
     "<CountUp end={total} preserveValue />",
     'import CountUp from "react-countup";',
     "<Counter value={cart.length} />",
