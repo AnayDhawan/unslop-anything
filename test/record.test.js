@@ -46,6 +46,15 @@ test("record reads links, fields, handlers, test ids, ids and routes in web mark
   assert.ok(Date.now() - started < 2000, "hostile Route tags should not stall record");
 });
 
+test("record reads where a form posts as a link", () => {
+  const forms = '<form method="post" action="/login">\n<button formAction="/drafts">Save draft</button>\n</form>\n<form action={save}></form>\n<form action="#"></form>\n<div data-action="open"></div>\n';
+  assert.deepStrictEqual(values(forms, "a.tsx"), ["link /drafts", "link /login"]);
+  assert.deepStrictEqual(values('<form action="/api/subscribe" method="POST"></form>\n', "a.html"), ["link /api/subscribe"]);
+  const started = Date.now();
+  for (const src of ['<form action="'.repeat(100000), 'formAction={"/a'.repeat(100000)]) extract(src, "a.tsx");
+  assert.ok(Date.now() - started < 2000, "hostile form actions should not stall record");
+});
+
 test("record reads router calls without picking up ordinary push and replace calls (issue #1279)", () => {
   const source = [
     'name.replace("-", "_");',
