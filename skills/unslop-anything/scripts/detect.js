@@ -1885,6 +1885,34 @@ const ARBITRARY_LOOP = (() => {
 const DECORATIVE_ANIMATION_NAME = /(?:^|[-_])(?:pulse|ping|bounce|glow|breathe)(?:$|[-_])/i;
 const LOADING_ANIMATION_NAME = /(?:^|[-_])(?:spin|loader|loading|skeleton|shimmer)(?:$|[-_])/i;
 
+// #1427: Motion's forever pulse, a scale/opacity/y keyframe list with repeat: Infinity.
+// A spinner only rotates, and a skeleton keeps its pulse like the Tailwind branch.
+function motionLoops(code, file) {
+  const hits = [];
+  let readTo = -1;
+  for(const m of matches(/<motion\.[\w-]+(?=[\s/>])/, code)) {
+    if(m.index < readTo) {
+      continue;
+    }
+
+    const end = tagEnd(code, m.index + m[0].length);
+    readTo = end === -1 ? code.length : end;
+    const tag = code.slice(m.index, readTo);
+    if(!/\brepeat\s*:\s*Infinity\b/.test(tag) || !/\b(?:scale|opacity|y)\s*:\s*\[/.test(tag)) {
+      continue;
+    }
+
+    const skeleton = /skeleton|\bbg-(?:gray|slate|zinc|neutral|stone|muted|accent)\b|\brole\s*=\s*["']status["']|\baria-busy\s*=\s*(?:["']true["']|\{\s*true\s*\})/i.test(tag);
+    if(skeleton || /(?:^|[\\/])skeleton\.[\w.]+$/i.test(file || "")) {
+      continue;
+    }
+
+    hits.push(m.index);
+  }
+
+  return hits;
+}
+
 // A Tailwind animate-pulse class string that is a loading skeleton, for decorative-pulse and
 // reduced-motion. shadcn/ui's Skeleton (#497) pulses on a theme token (bg-accent, or bg-primary/10
 // in older versions) and says "skeleton" in its tag, its data-slot or its file name instead.
@@ -6106,6 +6134,10 @@ const rules = [
           hits.push(m.index);
         }
       }
+      if(stack === "js" || stack === "web") {
+        hits.push(...motionLoops(code, file));
+      }
+
       // Plain CSS (#383): a rule whose animation loops forever on a decorative
       // keyframe name. Spinners and loaders are left alone. Guards do not matter here.
       // The lookbehind keeps a match from starting mid-rule, so a long line with no
