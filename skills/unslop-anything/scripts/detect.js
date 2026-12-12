@@ -2309,6 +2309,19 @@ function closeOf(text, open) {
   return end < 0 ? text.length : end;
 }
 
+// The top-level keys of the object literal that opens at code[open]
+function objectKeys(code, open) {
+  const keys = [];
+  for (const item of expressionItems(code, open + 1, closeOf(code, open))) {
+    const key = /^\s*(["'`]?)([^"'`:,\s][^"'`:,]*?)\1\s*:/.exec(item);
+    if(key) {
+      keys.push(key[2]);
+    }
+  }
+
+  return keys;
+}
+
 // Split expressions at top-level separators, skipping nested groups and literals.
 function* expressionItems(code, from, to, separator = /,/y) {
   let start = from;
@@ -3799,6 +3812,26 @@ const rules = [
       for (const m of matches(/(?<![\w-])font-family\s*:\s*("[^"\n]*"|'[^'\n]*'|[^,;{}"'<>]*)/, code)) add(m[1].replace(/!\s*important\s*$/i, "").replace(/\s+/g, " "), m.index);
       // A Sass or Less variable keeps the family in one place: $font-body: Inter, sans-serif.
       for (const m of matches(/(?<![\w$-])\$[\w-]*font(?![\w-]*?\b(?:size|weight|style|leading|line|height|spacing|scale|variant|stretch)\b[\w-]*\s*:)[\w-]*\s*:\s*(?![\s\d.$])("[^"\n]*"|'[^'\n]*'|[^,;{}"'<>]*)/, code)) add(m[1].replace(/!\s*important\s*$/i, "").replace(/\s+/g, " "), m.index);
+      // Nuxt's google-fonts module lists families as keys: googleFonts: { families: { Inter: true } }
+      let familiesEnd = -1;
+      for (const m of matches(/\bgoogleFonts\s*:\s*\{[^{}]*?\bfamilies\s*:\s*\{/, code)) {
+        const open = m.index + m[0].length - 1;
+        if (open < familiesEnd) continue;
+        familiesEnd = closeOf(code, open);
+        for (const key of objectKeys(code, open)) {
+          add(key.replace(/\+/g, " "), m.index);
+        }
+      }
+
+      // @nuxt/fonts and Astro's fonts API name a family next to its provider
+      for (const m of matches(/\{[^{}]*\}/, code)) {
+        if (!/\bprovider\s*:\s*(?:["'`](?:google|googleicons|bunny|fontshare|fontsource|adobe|npm|local)["'`]|fontProviders\s*\.)/.test(m[0])) continue;
+        const name = /\bname\s*:\s*(["'`])([^"'`\n]+)\1/.exec(m[0]);
+        if(name) {
+          add(name[2], m.index);
+        }
+      }
+
       // A preloaded gstatic file names the family in its path: /s/inter/v13/....x.woff2.
       for (const m of matches(/fonts\.gstatic\.com\/s\/([\w-]+)\//g, code)) add(m[1].replace(/-/g, " "), m.index);
       // The `font` shorthand carries the family after the size and the optional
