@@ -405,6 +405,7 @@ const hostile = [
   ["slop-gradient", "js", repeat("<Box bgGradient={\"to-r\" ", 300000)],
   ["placeholder-content", "js", repeat("<img src=\"/placeholder.webp?a\" >", 300000)],
   ["unverified-claim", "js", "<p>" + repeat("5/5 ", 300000)],
+  ["vague-button", "js", "label=" + " ".repeat(150000) + "{" + " ".repeat(150000)],
   ["default-accent", "css", repeat("--primary: #4f46e5 ", 300000)],
   ["default-accent", "css", ":root { --a: var(--b); --b: var(--a) var(--a) var(--a); }\n" + repeat(".btn{background:var(--a)} ", 300000)],
   ["default-accent", "js", repeat("<button \"bg-indigo-600 ", 300000)],
