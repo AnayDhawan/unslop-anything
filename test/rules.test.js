@@ -362,6 +362,7 @@ const hostile = [
   ["decorative-pulse", "js", repeat("<motion.div animate={{ scale: [", 300000)],
   ["icon-tile", "swift", repeat("ZStack {", 300000)],
   ["icon-tile", "swift", "ZStack { Image(systemName: \"a\") " + "(".repeat(300000) + " }"],
+  ["em-dash", "swift", repeat("Section(\"a\") NavigationLink(", 300000)],
 ];
 for (const [ruleId, stack, source, file] of hostile) {
   test(`${ruleId} (${stack}) stays fast on hostile input of ${source.length} characters`, () => {
@@ -873,6 +874,13 @@ test("the copy rules read a string literal written as a child", () => {
     ["reassurance-note", '<p>{{ "No credit card required" }}</p>', "Pricing.vue"],
     ["reassurance-note", "<p>{{ 'Cancel anytime' }}</p>", "pricing.component.html"],
     ["reassurance-note", '<p>{"No credit card required"}</p>', "Pricing.svelte"],
+    // SwiftUI controls take their title as the first string (issue #1428)
+    ["staccato-slogan", 'Section("Plan. Track. Ship.") {\n  Text("Hi")\n}', "SettingsView.swift"],
+    ["reassurance-note", 'Toggle("No spam, ever", isOn: $newsletter)', "SettingsView.swift"],
+    ["narrated-ui", 'NavigationLink("Tap the link below to see plans", destination: PlansView())', "SettingsView.swift"],
+    ["reassurance-note", 'Link("Cancel anytime", destination: billingURL)', "SettingsView.swift"],
+    ["em-dash", 'Menu("Sync your notes \u2014 even offline") {}', "NotesView.swift"],
+    ["em-dash", 'Picker("Sync your notes \u2014 even offline", selection: $mode) {}', "NotesView.swift"],
   ]) {
     assert.ok(flags(rule, src, file), src);
   }
@@ -883,6 +891,13 @@ test("the copy rules read a string literal written as a child", () => {
     ["reassurance-note", '<p>{cond ? "No credit card required" : plan.note}</p>'],
   ]) {
     assert.ok(!flags(rule, src, "Hero.tsx"), src);
+  }
+  // no string title, so nothing to read (issue #1428)
+  for (const [rule, src] of [
+    ["em-dash", "Link(destination: url) { Label(title, systemImage: icon) }"],
+    ["em-dash", "Toggle(isOn: $on) { Text(headline) }"],
+  ]) {
+    assert.ok(!flags(rule, src, "Hero.swift"), src);
   }
 });
 
