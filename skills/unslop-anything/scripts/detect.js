@@ -3461,6 +3461,25 @@ function androidTextRuns(code) {
   return ret;
 }
 
+// A <ThemeIcon> with a fill, 28-56px like the other icon-tile branches
+function themeIconTile(tag) {
+  if(/\svariant\s*=\s*\{?\s*["'`](?:outline|transparent|white|default)["'`]/.test(tag)) {
+    return false;
+  }
+
+  const size = /\ssize\s*=\s*(?:["'`]([^"'`]*)["'`]|\{\s*(?:["'`]([^"'`]*)["'`]|(\d+))\s*\})/.exec(tag);
+  if(!size) {
+    return true;
+  }
+
+  const val = size[1] ?? size[2] ?? size[3];
+  if(/^(?:md|lg|xl)$/.test(val)) {
+    return true;
+  }
+
+  return /^\d+$/.test(val) && +val >= 28 && +val <= 56;
+}
+
 // insideCodeSample for many positions in one file: the <code> and <pre> tags are listed once and
 // each position finds the last tag before it by binary search.
 let codeSampleCache = { code: null, events: null };
@@ -5815,6 +5834,19 @@ const rules = [
         if (!/\b(?:items-center|place-items-center|justify-center)\b/.test(c)) continue;
         hits.push(m.index);
       }
+
+      // Mantine's <ThemeIcon> draws the same tile; its default size md is 28px
+      let readTo = -1;
+      for (const m of matches(/<ThemeIcon(?=[\s/>])/, code)) {
+        if (m.index < readTo) continue;
+        const end = tagEnd(code, m.index + m[0].length);
+        readTo = end === -1 ? code.length : end;
+        const tag = code.slice(m.index, readTo);
+        if(themeIconTile(tag)) {
+          hits.push(m.index);
+        }
+      }
+
       return hits;
     },
   },
