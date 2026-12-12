@@ -369,6 +369,7 @@ const hostile = [
   ["sparkle-icon", "js", repeat("lucide-wand-", 300000)],
   ["default-lucide", "js", repeat("<svg class=\"lucide lucide-zap\" ", 300000)],
   ["slop-gradient", "js", repeat("<Box bgGradient=\"to-r\" gradientFrom=\"purple.5", 300000)],
+  ["narrated-ui", "js", "<p>" + repeat("click the menu on the ", 300000)],
 ];
 for (const [ruleId, stack, source, file] of hostile) {
   test(`${ruleId} (${stack}) stays fast on hostile input of ${source.length} characters`, () => {
@@ -724,6 +725,21 @@ test("narrated-ui flags copy that describes the control next to it", () => {
     ["<p>Enter your email to continue</p>", "Reset.tsx"],
   ];
   for (const [src, file] of no) assert.ok(!flags("narrated-ui", src, file), src);
+});
+
+test("narrated-ui reads a control placed on the left or right", () => {
+  for(const src of [
+    "<p>Use the menu on the left to navigate.</p>",
+    "<p>Select an option from the menu on the left.</p>",
+    "<p>Click the button on the right side to save.</p>",
+    "<p>Use the tabs to the left to switch views.</p>",
+  ]) {
+    assert.ok(flags("narrated-ui", src, "Help.tsx"), src);
+  }
+
+  for(const src of ["<p>Use the left menu to navigate.</p>", "<p>The card on the left shows revenue.</p>", "<p>Keep left on the road.</p>"]) {
+    assert.ok(!flags("narrated-ui", src, "Help.tsx"), src);
+  }
 });
 
 test("reassurance-note flags a line made only of boilerplate reassurance", () => {
