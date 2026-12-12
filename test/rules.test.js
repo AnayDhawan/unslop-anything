@@ -343,6 +343,8 @@ const hostile = [
   ["entrance-everywhere", "web", repeat("in:flyin:slide{/if}", 300000)],
   ["unverified-claim", "js", "<p>" + repeat("4.9/5 a b c d ", 300000)],
   ["unverified-claim", "js", "<p>4.9/5" + repeat(" ", 300000) + "reviews"],
+  ["static-badge", "js", repeat('<Badge>{"New" ', 300000)],
+  ["static-badge", "js", '<Badge>{"' + repeat(' ', 300000)],
 ];
 for (const [ruleId, stack, source, file] of hostile) {
   test(`${ruleId} (${stack}) stays fast on hostile input of ${source.length} characters`, () => {
@@ -769,6 +771,10 @@ test("static-badge flags a New, Beta or Hot badge that renders whatever the stat
     ['<span className="badge">Most popular</span>', "Pricing.tsx"],
     ["<Badge>Most Popular</Badge>", "Pricing.tsx"],
     ['<Chip label="Most popular" />', "Pricing.tsx"],
+    // a string literal child (issue #1415)
+    ['<a href="/reports">Reports <Badge>{"New"}</Badge></a>', "Nav.tsx"],
+    ["<Badge>{'Beta'}</Badge>", "Nav.tsx"],
+    ["<Badge>{`Hot`}</Badge>", "Nav.tsx"],
   ]) assert.ok(flags("static-badge", src, file), src);
   for (const [src, file] of [
     ["{item.isNew && <Badge>New</Badge>}", "Nav.tsx"],
@@ -779,6 +785,8 @@ test("static-badge flags a New, Beta or Hot badge that renders whatever the stat
     ["<button>New</button>", "Toolbar.tsx"],
     ['{isNew && (\n  <div className="flex">\n    <Badge>New</Badge>\n  </div>\n)}', "Nav.tsx"],
     ["<Badge>{item.badge}</Badge>", "Nav.tsx"],
+    ["<Badge>{label}</Badge>", "Nav.tsx"],
+    ['<Badge>{isNew && "New"}</Badge>', "Nav.tsx"],
     ['<span className="text-xs uppercase tracking-wide">New</span>', "Nav.tsx"],
     ["<Badge>Paid</Badge>", "Orders.tsx"],
     // A prop that carries state is not a hard-coded badge.
