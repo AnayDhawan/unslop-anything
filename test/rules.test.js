@@ -364,6 +364,7 @@ const hostile = [
   ["icon-tile", "swift", "ZStack { Image(systemName: \"a\") " + "(".repeat(300000) + " }"],
   ["em-dash", "swift", repeat("Section(\"a\") NavigationLink(", 300000)],
   ["accent-word", "js", repeat("<Title order={2}><Text span c=\"blue\">a", 300000)],
+  ["buzzword-copy", "swift", repeat("setTitle(\"\\\\", 300000)],
 ];
 for (const [ruleId, stack, source, file] of hostile) {
   test(`${ruleId} (${stack}) stays fast on hostile input of ${source.length} characters`, () => {
@@ -863,6 +864,11 @@ test("android:text in a layout reaches the copy rules (issue #1352)", () => {
   assert.deepStrictEqual(found, ["em-dash:5", "narrated-ui:7", "oops-error:8", "reassurance-note:6", "staccato-slogan:4"]);
   const strings = '<resources>\n    <string name="tagline">Plan. Track. Ship.</string>\n</resources>\n';
   assert.deepStrictEqual(linesFor("staccato-slogan", strings, "res/values/strings.xml"), [2]);
+  // UIKit's setTitle and Android's setText hand the string to the screen too (issue #1416)
+  const uikit = 'titleLabel.text = "Plan. Track. Ship."\nbutton.setTitle("Plan. Track. Ship.", for: .normal)\nbutton.setTitle(nil, for: .normal)\n';
+  assert.deepStrictEqual(linesFor("staccato-slogan", uikit, "PlanViewController.swift"), [1, 2]);
+  const views = 'binding.title.text = "No credit card required"\nbinding.upgrade.setText("No credit card required")\nbinding.a.setText(R.string.title)\nbinding.b.setText(name)\n';
+  assert.deepStrictEqual(linesFor("reassurance-note", views, "PlanActivity.kt"), [1, 2]);
 });
 
 test("the copy rules read a string literal written as a child", () => {
