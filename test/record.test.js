@@ -37,6 +37,13 @@ test("record reads links, fields, handlers, test ids, ids and routes in web mark
     ["field city", "handler onClick save", "link /home", "route /orders", "testid save"],
   );
   assert.deepStrictEqual(values("<button (click)=\"palette.toggle()\" [routerLink]=\"'/docs'\">x</button>\n", "a.component.html"), ["handler (click) palette.toggle"]);
+  assert.deepStrictEqual(
+    values('<Route element={<Orders path="/fake" />} path="/orders" />\n<Route loader={() => load()} path={"/billing"} />\n<Route title="path=\'/nope\'" path="/settings" />\n', "a.tsx"),
+    ["route /billing", "route /orders", "route /settings"],
+  );
+  const started = Date.now();
+  for (const src of ["<Route ".repeat(100000), "<Route x ".repeat(60000) + ">"]) extract(src, "a.tsx");
+  assert.ok(Date.now() - started < 2000, "hostile Route tags should not stall record");
 });
 
 test("record reads router calls without picking up ordinary push and replace calls (issue #1279)", () => {
