@@ -298,7 +298,7 @@ const SLOP_COLOR_NAME = /(?:\.|Colors\.|Color\.|\b)(?:system)?(purple|deepPurple
 
 // Replace comments with spaces, keeping offsets and newlines, so rules never
 // match commented-out code. Strings are kept.
-function blankComments(text, stack) {
+function blankComments(text, stack, file = "") {
   const out = text.split("");
   const blank = (from, to) => {
     for (let i = from; i < to; i++) if (out[i] !== "\n") out[i] = " ";
@@ -314,9 +314,19 @@ function blankComments(text, stack) {
   let braces = 0;
   let i = 0;
   let quote = null;
+  let proseQuote = false;
+  let droppedQuote = null;
+  let codeEnd = 0;
+  // Issue #1538: the code blocks of the template engine the file is written for.
+  const name = path.basename(file).toLowerCase();
+  const codeOpen = name.endsWith(".blade.php") ? /<\?|@php\b(?![ \t]*\()/y : /\.(?:ejs|erb)$/.test(name) ? /<%/y : null;
   while (i < text.length) {
     const c = text[i];
     const next = text[i + 1];
+    // Issue #1538: a quote opened in markup text cannot hide the next tag, such as a <script>;
+    // its closing quote later on the line then closes it rather than opening a new string.
+    if (quote && proseQuote && c === "<" && /[A-Za-z]/.test(next || "")) { droppedQuote = quote; quote = null; }
+    if (c === "\n") droppedQuote = null;
     if (quote) {
       if (c === "\\") { i += 2; continue; }
       if (c === quote || (c === "\n" && quote !== "`")) quote = null;
@@ -331,6 +341,21 @@ function blankComments(text, stack) {
         i = close + 3;
         continue;
       }
+    }
+    // Issue #1538: an EJS/ERB scriptlet, a Blade @php block or <?php ... ?> holds code, not markup text.
+    if (codeOpen && i >= codeEnd && !inRaw && !inTag && !/\w/.test(text[i - 1] || "")) {
+      codeOpen.lastIndex = i;
+      const code = codeOpen.exec(text);
+      if (code) {
+        const close = code[0] === "<%" ? "%>" : code[0] === "<?" ? "?>" : "@endphp";
+        const end = text.indexOf(close, i + code[0].length);
+        codeEnd = end === -1 ? text.length : end + close.length;
+      }
+    }
+    // Issue #1538: in markup text (not a tag, script, style or {expression}) // and /* are plain text.
+    if (c === "/" && (next === "/" || next === "*") && web && i >= frontmatterEnd && i >= codeEnd && !inRaw && !inTag && braces === 0) {
+      i += 2;
+      continue;
     }
     if (c === "/" && next === "/") {
       // Skip URLs such as https:// outside quotes. CSS also permits
@@ -367,7 +392,7 @@ function blankComments(text, stack) {
       i = skipTripleQuoted(text, i, stack === "kotlin" || (stack === "dart" && dartRawQuote(text, i)));
       continue;
     }
-    if (web && i >= frontmatterEnd) {
+    if (web && i >= frontmatterEnd && i >= codeEnd) {
       if (inRaw) {
         if (c === "<" && /^<\/(?:script|style)\b/i.test(text.slice(i, i + 9))) inRaw = false;
       } else if (c === "{") braces++;
@@ -382,6 +407,7 @@ function blankComments(text, stack) {
         }
       }
       if (c === "`" && !inRaw && !inTag && braces === 0) { i++; continue; }
+      if (c === droppedQuote && !inRaw && !inTag && braces === 0) { droppedQuote = null; i++; continue; }
     }
     if (stack === "dart" && dartRawQuote(text, i)) {
       let k = i + 1;
@@ -393,6 +419,7 @@ function blankComments(text, stack) {
       // An apostrophe between letters is prose (JSX text such as Don't), not a string.
       if (proseApostrophe(text, i)) { i++; continue; }
       quote = c;
+      proseQuote = web && i >= frontmatterEnd && i >= codeEnd && !inRaw && !inTag && braces === 0;
     }
     i++;
   }
@@ -406,6 +433,14 @@ const TEMPLATE_COMMENTS = [
   [[".hbs", ".handlebars"], [["{{!--", "--}}"], ["{{!", "}}"]]],
   [[".ejs", ".html.erb"], [["<%#", "%>"]]],
 ];
+
+// Issue #1538: a template asset such as theme.scss.liquid, app.mjs.twig or style.css.njk holds CSS or JS,
+// not markup, so its comments are blanked as such.
+function commentStack(file, stack) {
+  const asset = stack === "web" && /^(.+)\.(?:liquid|njk|twig|hbs|handlebars|ejs)$/i.exec(path.basename(file));
+  const inner = asset && (/\.sass$/i.test(asset[1]) ? "css" : stackForFile(asset[1]));
+  return inner === "js" || inner === "css" ? inner : stack;
+}
 
 function blankTemplateComments(text, file) {
   const name = path.basename(file).toLowerCase();
@@ -9683,7 +9718,7 @@ function clipSnippet(text) {
 function scanSource(text, file, options = {}) {
   const stack = options.stack || stackForFile(file);
   if (!stack) return [];
-  let code = blankComments(blankTemplateComments(text, file), stack);
+  let code = blankComments(blankTemplateComments(text, file), commentStack(file, stack), file);
   // Android's tools: attributes exist only in the layout preview; the build strips them and the
   // user never sees the value. Keep the offsets, blank the value (issue #1041).
   if (stack === "xml") code = code.replace(/(\s)tools:[\w-]+\s*=\s*(?:"[^"]*"|'[^']*')/g, (m) => m.replace(/[^\n]/g, " "));
@@ -10098,6 +10133,6 @@ function main(argv) {
   return failing ? 2 : 0;
 }
 
-module.exports = { rules, scan, scanSource, blankComments, blankTemplateComments, isSlopHue, main, walk, loadConfig, ignoredPath, stackForFile, STACK_BY_EXT, SKIP_DIRS, SKIP_FILE, TEST_FILE, TEST_FILE_NATIVE, TEST_DIR };
+module.exports = { rules, scan, scanSource, blankComments, blankTemplateComments, commentStack, isSlopHue, main, walk, loadConfig, ignoredPath, stackForFile, STACK_BY_EXT, SKIP_DIRS, SKIP_FILE, TEST_FILE, TEST_FILE_NATIVE, TEST_DIR };
 
 if (require.main === module) process.exitCode = main(process.argv.slice(2));
