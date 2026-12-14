@@ -37,6 +37,14 @@ test("record reads links, fields, handlers, test ids, ids and routes in web mark
     ["field city", "handler onClick save", "link /home", "route /orders", "testid save"],
   );
   assert.deepStrictEqual(values("<button (click)=\"palette.toggle()\" [routerLink]=\"'/docs'\">x</button>\n", "a.component.html"), ["handler (click) palette.toggle"]);
+  // Angular's array routerLink is read by its first quoted segment, never as `[` (issue #1623)
+  assert.deepStrictEqual(
+    values("<a [routerLink]=\"['/orders']\">Orders</a>\n<a [routerLink]=\"['/settings']\">Settings</a>\n<a [routerLink]=\"['/orders', id]\">Order</a>\n<a [routerLink]='[\"/billing\"]'>Billing</a>\n", "nav.component.html"),
+    ["link /billing", "link /orders", "link /orders", "link /settings"],
+  );
+  assert.deepStrictEqual(values("<a [routerLink]=\"[base, 'edit']\">x</a>\n", "a.component.html"), []);
+  // other link attributes keep values that start with `[`
+  assert.deepStrictEqual(values('<a href="[guide].html">Guide</a>\n<a routerLink="[docs]">Docs</a>\n', "a.component.html"), ["link [docs]", "link [guide].html"]);
   assert.deepStrictEqual(
     values('<Route element={<Orders path="/fake" />} path="/orders" />\n<Route loader={() => load()} path={"/billing"} />\n<Route title="path=\'/nope\'" path="/settings" />\n', "a.tsx"),
     ["route /billing", "route /orders", "route /settings"],
