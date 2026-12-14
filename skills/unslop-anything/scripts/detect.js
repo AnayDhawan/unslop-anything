@@ -6793,9 +6793,18 @@ const rules = [
       const hits = [];
       // An arbitrary value that names the keyframe first, animate-[ping_1s_infinite], is the same
       // loop (#1202). animate-[spin_...] is a loader and stays quiet.
-      if (stack !== "css") for (const m of matches(new RegExp(String.raw`["'\`][^"'\`\n]*\banimate-(?:(?:pulse|ping|bounce)\b|${ARBITRARY_LOOP})[^"'\`\n]*["'\`]`), code)) {
-        if (isSkeletonPulse(code, m, file)) continue;
-        hits.push(m.index);
+      if (stack !== "css") {
+        for (const m of matches(new RegExp(String.raw`["'\`][^"'\`\n]*\banimate-(?:(?:pulse|ping|bounce)\b|${ARBITRARY_LOOP})[^"'\`\n]*["'\`]`), code)) {
+          if (isSkeletonPulse(code, m, file)) continue;
+          hits.push(m.index);
+        }
+
+        const classDirective = new RegExp(String.raw`(?<=[\s<])(?:class:|\[class\.)animate-(?:(?:pulse|ping|bounce)\b|${ARBITRARY_LOOP})`);
+        for(const m of matches(classDirective, code)) {
+          if(isSkeletonPulse(code, m, file)) continue;
+
+          hits.push(m.index);
+        }
       }
       // A Tailwind v3 sheet applies the loop from a class string: @apply animate-pulse
       // is the same loop as animate-pulse in a className. A rule for a skeleton keeps
