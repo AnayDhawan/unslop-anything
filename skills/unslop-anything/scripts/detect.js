@@ -6511,7 +6511,18 @@ const rules = [
           hits.push(m.index);
         }
       }
-      for (const m of matches(/["'`][^"'`\n]{0,300}["'`]/, code)) {
+      // A Tailwind @apply line has no quotes but is the same class list (#1570):
+      // .glow { @apply absolute rounded-full bg-purple-500 blur-3xl; }. One that sits wholly
+      // inside a class string is already read with that string. A quote pair that only covers
+      // its start (content: "I'm"; @apply font-['Inter'] ...) does not hold its classes.
+      const classStrings = [...matches(/["'`][^"'`\n]{0,300}["'`]/, code)];
+      let before = -1;
+      const applyLines = [...matches(/(?<![\w-])@apply\b[^;{}\n]*/g, code)].filter((a) => {
+        while (before + 1 < classStrings.length && classStrings[before + 1].index < a.index) before++;
+        const s = classStrings[before];
+        return !s || a.index + a[0].length >= s.index + s[0].length;
+      });
+      for (const m of [...classStrings, ...applyLines]) {
         const c = m[0];
         if (!/(?<![\w-])(?:absolute|fixed)(?![\w-])/.test(c)) continue;
         if (!/(?<![\w-])rounded-full(?![\w-])/.test(c)) continue;
