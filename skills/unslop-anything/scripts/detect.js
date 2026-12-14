@@ -9462,7 +9462,8 @@ const rules = [
         // FontWeight(900) and FontWeight(weight = 900) are the same weight as Black (#1627).
         kotlin: /\bFontWeight\.(?:Black|W900)\b|\bFontWeight\s*\(\s*(?:weight\s*=\s*)?900\s*\)/,
         dart: /\bFontWeight\.w900\b/,
-        xml: /\bandroid:textFontWeight\s*=\s*["']900["']/,
+        // #1629: a text appearance sets it as a style item, <item name="android:textFontWeight">900</item>
+        xml: /\bandroid:textFontWeight\s*=\s*["']900["']|<item\b[^<>]*\bname\s*=\s*["']android:textFontWeight["'][^<>]*>\s*900\s*<\/item\s*>/,
       };
       const re = patterns[stack];
       if (!re) return [];
