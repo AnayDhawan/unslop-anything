@@ -50,8 +50,15 @@ function callee(expression) {
     .replace(/^async\s+/, "")
     .replace(/^(?:\([^()]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{?\s*/, "")
     .replace(/^function\s*\w*\s*\([^()]*\)\s*\{\s*/, "")
-    .replace(/^\{\s*/, "")
-    .replace(/^(?:await|return|void)\s+/, "");
+    .replace(/^\{\s*/, "");
+  // #1556: a Swift handler wraps its call in try/await and often a Task,
+  // so strip those prefixes to reach the call itself
+  for(let prev = ""; prev !== body; ) {
+    prev = body;
+    body = body
+      .replace(/^(?:(?:await|return|void|try)\s+|try[?!]\s*)+/, "")
+      .replace(/^Task(?:\.detached)?\s*(?:\([^()]*\))?\s*\{\s*/, "");
+  }
   // #1555: a conditional body names the call inside it, not the if: { if (enabled) { vm.open() } }
   while (/^if\s*\(/.test(body)) {
     const end = closeParen(body, body.indexOf("("));
@@ -231,6 +238,11 @@ function extract(text, file) {
     if (name) add("handler", `${m[1]} ${name}`, m.index);
   });
   if (stack === "swift" || stack === "kotlin" || stack === "dart") {
+    const handler = (label, at, index) => {
+      const value = closureBody(code, at) ?? valueAfter(code, at);
+      const name = value == null ? null : callee(value.replace(/^\(\)\s*(?:=>|\{)?\s*/, ""));
+      if (name && !/^(?:true|false|null|nil)$/.test(name)) add("handler", `${label} ${name}`, index);
+    };
     let parenUnclosed = -1;
     // #1433: Compose fields, switches and dialogs take onValueChange, onCheckedChange and onDismissRequest
     // #1557: Flutter's TextFormField and RefreshIndicator take onFieldSubmitted, onSaved and onRefresh
@@ -254,10 +266,21 @@ function extract(text, file) {
           return;
         }
       }
-      const value = closureBody(code, at) ?? valueAfter(code, at);
-      const name = value == null ? null : callee(value.replace(/^\(\)\s*(?:=>|\{)?\s*/, ""));
-      if (name && !/^(?:true|false|null|nil)$/.test(name)) add("handler", `${m[1]} ${name}`, m.index);
+      handler(m[1], at, m.index);
     });
+    // #1556: SwiftUI's .onSubmit and .refreshable are modifiers, so the dot
+    // is required; a plain `let refreshable = ...` is not a handler
+    if (stack === "swift") {
+      let ends;
+      each(/\.\s*(onSubmit|refreshable)\b\s*(?=[{(])/, (m) => {
+        const at = m.index + m[0].length;
+        if (code[at] !== "{") return handler(m[1], at, m.index);
+        ends ??= braceEnds(code);
+        const end = ends.get(at);
+        const name = end === undefined ? null : callee(code.slice(at + 1, end));
+        if (name && !/^(?:true|false|null|nil)$/.test(name)) add("handler", `${m[1]} ${name}`, m.index);
+      });
+    }
   }
 
   // #1411: SwiftUI's Button("Save") { ... } and Button { ... } label: pass the action as a trailing closure
