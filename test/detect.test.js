@@ -12539,6 +12539,12 @@ test("decorative-blob reads the native blurred circle (issue #982, #983, #984)",
   for (const c of ["Colors.grey.shade300", "Colors.blueGrey", "Colors.black12", "Colors.white", "Color(0xFF9E9E9E)"]) {
     assert.deepStrictEqual(rulesFor(`ImageFiltered(imageFilter: ImageFilter.blur(sigmaX: 60, sigmaY: 60), child: Container(width: 240, height: 240, decoration: BoxDecoration(shape: BoxShape.circle, color: ${c})))\n`, "Hero.dart"), [], c);
   }
+  // A Compose blob colored with a hex Color(0xFF...) reports like a named color; a gray hex stays quiet (issue #1637)
+  assert.deepStrictEqual(rulesFor("Box(Modifier.size(240.dp).blur(80.dp).background(Color(0xFF6366F1), CircleShape))\n", "Hero.kt"), ["decorative-blob"]);
+  assert.deepStrictEqual(rulesFor("Box(Modifier.size(240.dp).blur(80.dp).background(Color(0xFF8B5CF6).copy(alpha = 0.4f), CircleShape))\n", "Hero.kt"), ["decorative-blob"]);
+  assert.deepStrictEqual(rulesFor("Box(Modifier.size(240.dp).blur(80.dp).background(Color(0xFF9E9E9E), CircleShape))\n", "Hero.kt"), []);
+  // only the background's own color counts, not a saturated hex later on the line
+  assert.deepStrictEqual(rulesFor('Box(Modifier.size(240.dp).blur(80.dp).background(Color(0xFF9E9E9E), CircleShape)) { Text("x", color = Color(0xFF6366F1)) }\n', "Hero.kt"), []);
 });
 
 test("decorative-blob flags blurred colored blobs and stays quiet otherwise (issue #393)", () => {
