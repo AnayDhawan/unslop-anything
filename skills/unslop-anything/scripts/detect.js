@@ -6533,8 +6533,18 @@ const rules = [
         const s = classStrings[before];
         return !s || a.index + a[0].length >= s.index + s[0].length;
       });
+      // The position and shape can sit in one string of a cn() / clsx() call and the color in
+      // another; the call is read whole and reports once, at its first string.
+      const callScopes = tailwindCallScopes(code);
+      const callState = { next: 0 };
+      const readCalls = new Set();
       for (const m of [...classStrings, ...applyLines]) {
-        const c = m[0];
+        const call = m[0].startsWith("@apply") ? null : callHolding(callScopes, m.index, callState);
+        if (call) {
+          if (readCalls.has(call[0])) continue;
+          readCalls.add(call[0]);
+        }
+        const c = call ? code.slice(call[0], call[1]) : m[0];
         if (!/(?<![\w-])(?:absolute|fixed)(?![\w-])/.test(c)) continue;
         if (!/(?<![\w-])rounded-full(?![\w-])/.test(c)) continue;
         const arbitrary = /(?<![\w-])blur-\[(\d+(?:\.\d+)?)(px|rem|em)\](?![\w-])/.exec(c);
