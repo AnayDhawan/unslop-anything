@@ -13861,6 +13861,20 @@ test("img-no-alt reads HTML tag and attribute names in any case", () => {
   assert.deepStrictEqual(lines('export const A = () => <Img src="hero.png" />;\n', "A.tsx"), []);
 });
 
+test("static-badge reads HTML tag and attribute names in any case", () => {
+  const lines = (src, file = "index.html") =>
+    scanSource(src, file, { kind: "web" }).filter((f) => f.rule === "static-badge").map((f) => f.line);
+  // HTML names are case-insensitive: <SPAN CLASS="badge">New</SPAN> is the same badge.
+  assert.deepStrictEqual(lines('<span class="badge">New</span>\n'), [1]);
+  assert.deepStrictEqual(lines('<SPAN CLASS="badge">New</SPAN>\n'), [1]);
+  assert.deepStrictEqual(lines('<ION-BADGE>Beta</ION-BADGE>\n', "page.htm"), lines("<ion-badge>Beta</ion-badge>\n", "page.htm"));
+  // Rails and Laravel HTML templates are HTML too.
+  assert.deepStrictEqual(lines('<SPAN CLASS="badge">New</SPAN>\n', "page.html.erb"), [1]);
+  assert.deepStrictEqual(lines('<SPAN CLASS="badge">New</SPAN>\n', "page.blade.php"), [1]);
+  // A badge with a count in it stays quiet in any case.
+  assert.deepStrictEqual(lines('<SPAN CLASS="badge">3</SPAN>\n'), []);
+});
+
 test("decorative-numbering reads HTML tag and attribute names in any case", () => {
   const lines = (src, file = "index.html") =>
     scanSource(src, file, { kind: "web" }).filter((f) => f.rule === "decorative-numbering").map((f) => f.line);
