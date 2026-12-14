@@ -3484,6 +3484,15 @@ function bootstrapStripe(tokens) {
   return thick && hued ? sides[0] : null;
 }
 
+// Whether Tailwind classes draw a box a stripe can sit on: rounded corners, or
+// padding with a background or a shadow.
+function tailwindBox(tokens) {
+  const rounded = tokens.some((t) => /^(?:[\w-]+:)*(?:rounded(?:-(?!none\b)[\w[\].-]+)?|card)$/.test(t));
+  const padded = tokens.some((t) => /^(?:[\w-]+:)*p[xytrblse]?-(?:[2-9]|1\d|\[)/.test(t));
+  const filled = tokens.some((t) => /^(?:[\w-]+:)*(?:bg-(?!transparent\b|none\b)[\w[\]#/.-]+|shadow(?:-(?!none\b)[\w[\]-]+)?)$/.test(t));
+  return rounded || (padded && filled);
+}
+
 const EDGE_QUIET_FILE = /alert|callout|toast|banner|notice|admonition|timeline|quote/i;
 const EDGE_QUIET_SELECTOR = /blockquote|\bq\b|\btd\b|\bth\b|\btr\b|table|\bli\b|\bhr\b|:focus|:hover|:active|:checked|\.active|active\b|selected|current|aria-|\bnav|menu|tab|timeline|alert|callout|toast|admonition|quote|notice/i;
 
@@ -8924,10 +8933,7 @@ const rules = [
           const tokens = scope.replace(/["'`,()]/g, " ").split(/\s+/).filter(Boolean);
           const stripe = tailwindStripe(tokens) ?? bootstrapStripe(tokens);
           if (!stripe) continue;
-          const rounded = tokens.some((t) => /^(?:[\w-]+:)*(?:rounded(?:-(?!none\b)[\w[\].-]+)?|card)$/.test(t));
-          const padded = tokens.some((t) => /^(?:[\w-]+:)*p[xytrblse]?-(?:[2-9]|1\d|\[)/.test(t));
-          const filled = tokens.some((t) => /^(?:[\w-]+:)*(?:bg-(?!transparent\b|none\b)[\w[\]#/.-]+|shadow(?:-(?!none\b)[\w[\]-]+)?)$/.test(t));
-          if (!rounded && !(padded && filled)) continue;
+          if (!tailwindBox(tokens)) continue;
           // A state class (isActive ? "..." : "", { "...": selected }) marks the current item, not a card.
           const start = call ? call[0] : m.index;
           const lead = code.slice(Math.max(0, start - 80), m.index);
@@ -8991,14 +8997,31 @@ const rules = [
         }
       }
       for (const sheet of stylesheets(code, stack)) {
-        for (const rule of styleRules(sheet.text)) {
+        for (const rule of styleRules(sheet.text, true)) {
           const selector = [...(rule.parents || []), rule.prelude].join(" ");
           if (!selector || selector.startsWith("@") || EDGE_QUIET_SELECTOR.test(selector)) continue;
-          const decls = cssDeclarations(sheet.text.slice(rule.start, rule.end));
+          // The rule's own declarations, without the rules nested in it: a
+          // card that also nests &:hover still draws its own stripe.
+          const segments = rule.ranges.map(([start, end]) => [start, sheet.text.slice(start, end)]);
+          const decls = segments.flatMap(([, body]) => cssDeclarations(body));
           const sides = thickHuedSides(decls);
-          if (sides.length !== 1 || !cssCardBox(decls)) continue;
-          const at = sheet.text.slice(rule.start, rule.end).search(new RegExp(`border-${sides[0]}`));
-          hits.push(sheet.offset + rule.start + Math.max(0, at));
+          if (sides.length === 1 && cssCardBox(decls)) {
+            const side = new RegExp(`border-${sides[0]}`);
+            const found = segments.map(([start, body]) => [start, body.search(side)]).find(([, at]) => at !== -1);
+            hits.push(sheet.offset + (found ? found[0] + found[1] : rule.start));
+          }
+          // A Tailwind v3 sheet keeps its card classes in @apply, read like a
+          // class string (issue #1568). Quoted text is blanked first, so a
+          // content: "@apply ..." sample draws no border.
+          for (const [start, body] of segments) {
+            if (!body.includes("@apply")) continue;
+            for (const m of matches(/(?<![\w-])@apply\b([^;{}]*)/, blankLiterals(body, "css"))) {
+              const tokens = m[1].split(/\s+/).filter(Boolean);
+              const stripe = tailwindStripe(tokens);
+              if (!stripe || !tailwindBox(tokens)) continue;
+              hits.push(sheet.offset + start + m.index + m[0].indexOf(stripe));
+            }
+          }
         }
         // The same stripe drawn by a ::before or ::after bar along one side of a card, often
         // shaped in one rule and colored per card in the next.
