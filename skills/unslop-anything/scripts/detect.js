@@ -7711,7 +7711,8 @@ const rules = [
     stacks: ["js", "web"],
     message: "Input uses a placeholder as its only label.",
     fix: "Give the field a real label: wrap it in <label>, point a <label htmlFor> at its id, or add aria-label. Placeholders disappear while typing and are not read as labels.",
-    find({ code }) {
+    find({ code: raw, file }) {
+      const code = lowerHtmlNames(raw, file);
       // Angular binds the placeholder as [placeholder] or [attr.placeholder] (issue #710).
       const placeholderAttr = /(?:[\s:]placeholder|\[(?:attr\.)?placeholder\])\s*=/;
       // #1429: Mantine's TextInput, only from its import since React Native has a TextInput too
