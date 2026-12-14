@@ -48,6 +48,17 @@ test("record reads links, fields, handlers, test ids, ids and routes in web mark
   // A body that only cancels the event still saves it, as before.
   assert.deepStrictEqual(values('<form onSubmit={(e) => { e.preventDefault(); }}>x</form>\n', "a.tsx"), ["handler onSubmit e.preventDefault"]);
   assert.deepStrictEqual(values("<button (click)=\"palette.toggle()\" [routerLink]=\"'/docs'\">x</button>\n", "a.component.html"), ["handler (click) palette.toggle"]);
+  // React Navigation's screens are routes for any navigator, wherever name sits (issue #1632)
+  assert.deepStrictEqual(
+    values('<Stack.Navigator>\n  <Stack.Screen name="Home" component={Home} />\n  <Stack.Screen name="Profile" component={Profile} />\n</Stack.Navigator>\n<Tab.Screen component={Feed} options={{ title: "name=x" }} name="Feed" />\n<Drawer.Screen\n  name={"Settings"}\n  component={Settings}\n/>\n<RootStack.Screen options={{ name: "nope" }} name=\'Modal\' />\nconst go = () => navigation.navigate("Profile");\n', "App.tsx"),
+    ["link Profile", "route Feed", "route Home", "route Modal", "route Profile", "route Settings"],
+  );
+  assert.deepStrictEqual(values('<Screen name="x" />\n<Stack.ScreenGroup name="g" />\n<Card name="c" />\n<Stack.Screen component={X} />\n', "App.tsx"), []);
+  // the whole prop name counts (data-name is not name), and a prop may follow a braced value with no space
+  assert.deepStrictEqual(
+    values('<Stack.Screen data-name={<Ghost name="Ghost" />} name="Home" />\n<Stack.Screen component={Feed}name="Feed" />\n<Route data-path={<X path="/ghost" />} path="/orders" />\n<Route element={<Billing />}path="/billing" />\n', "App.tsx"),
+    ["route /billing", "route /orders", "route Feed", "route Home"],
+  );
   // Angular's array routerLink is read by its first quoted segment, never as `[` (issue #1623)
   assert.deepStrictEqual(
     values("<a [routerLink]=\"['/orders']\">Orders</a>\n<a [routerLink]=\"['/settings']\">Settings</a>\n<a [routerLink]=\"['/orders', id]\">Order</a>\n<a [routerLink]='[\"/billing\"]'>Billing</a>\n", "nav.component.html"),
@@ -67,7 +78,7 @@ test("record reads links, fields, handlers, test ids, ids and routes in web mark
     ["route /billing", "route /orders", "route /settings"],
   );
   const started = Date.now();
-  for (const src of ["<Route ".repeat(100000), "<Route x ".repeat(60000) + ">"]) extract(src, "a.tsx");
+  for (const src of ["<Route ".repeat(100000), "<Route x ".repeat(60000) + ">", "<Stack.Screen ".repeat(100000), "<Tab.Screen x ".repeat(60000) + ">"]) extract(src, "a.tsx");
   assert.ok(Date.now() - started < 2000, "hostile Route tags should not stall record");
 });
 
