@@ -4170,6 +4170,14 @@ const rules = [
 
         return twCssAccent.test(value.replace(/!important/i, "").trim());
       };
+      const twAccent = (text) => {
+        const tw = /(?<![\w-])(?:[\w-]+:)*bg-(?:(?:indigo|violet|purple)-[5-7]00|\[(#[\da-fA-F]{3,8}|(?:rgba?|hsla?|oklch)\([^\]\s]+\))\])(?![\w-])/.exec(text);
+        if(!tw || (tw[1] && !accent(tw[1].replace(/_/g, " ")))) return null;
+
+        if(/(?<![\w-])(?:bg-(?:gradient|linear|radial|conic)|from|via|to)-|(?<![\w-])blur-/.test(text)) return null;
+
+        return tw;
+      };
       const hits = [];
       // The accent tokens: --primary, --accent, --brand, --main, --color-primary, --primary-600 ...
       const token = /(?<![\w-])--(?:color-|clr-|theme-)?(?:primary|accent|brand|main)(?:-color|-[5-7]00)?\s*:\s*([^;{}\n]+)/i;
@@ -4182,11 +4190,23 @@ const rules = [
         // A button or call to action painted with it, directly or through a var().
         for (const rule of styleRules(sheet.text)) {
           if (!/(?:^|[\s>+~,(])button\b|\.(?:[\w-]*[-_])?(?:btn|button|cta)(?!\w)/i.test(rule.prelude)) continue;
-          const decls = cssDeclarations(sheet.text.slice(rule.start, rule.end));
+          const body = sheet.text.slice(rule.start, rule.end);
+          const decls = cssDeclarations(body);
           if (decls.some(([prop, value]) => /^background(?:-color)?$/.test(prop) && accent(resolveCssVars(value, props)))) {
             hits.push(sheet.offset + rule.at);
             break;
           }
+
+          let applyHit = false;
+          for(const m of matches(/(?<![\w-])@apply\b[^;{}\n]*/g, body)) {
+            if(twAccent(m[0])) {
+              hits.push(sheet.offset + rule.start + m.index);
+              applyHit = true;
+              break;
+            }
+          }
+
+          if(applyHit) break;
         }
       }
       // The browser's theme color: <meta name="theme-color">, Next.js themeColor, a PWA manifest's theme_color.
@@ -4216,9 +4236,8 @@ const rules = [
         }
 
         for (const m of matches(/["'`][^"'`\n]{0,300}["'`]/, code)) {
-          const tw = /(?<![\w-])(?:[\w-]+:)*bg-(?:(?:indigo|violet|purple)-[5-7]00|\[(#[\da-fA-F]{3,8}|(?:rgba?|hsla?|oklch)\([^\]\s]+\))\])(?![\w-])/.exec(m[0]);
-          if (!tw || (tw[1] && !accent(tw[1].replace(/_/g, " ")))) continue;
-          if (/(?<![\w-])(?:bg-(?:gradient|linear|radial|conic)|from|via|to)-|(?<![\w-])blur-/.test(m[0])) continue;
+          const tw = twAccent(m[0]);
+          if (!tw) continue;
           let isAction = /(?<![\w-])(?:btn|button)(?![\w])/.test(m[0]);
           if(!isAction && cvaScopes.some(([s, e]) => m.index > s && m.index < e)) isAction = true;
 
