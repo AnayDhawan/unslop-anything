@@ -48,6 +48,27 @@ test("record reads links, fields, handlers, test ids, ids and routes in web mark
   // A body that only cancels the event still saves it, as before.
   assert.deepStrictEqual(values('<form onSubmit={(e) => { e.preventDefault(); }}>x</form>\n', "a.tsx"), ["handler onSubmit e.preventDefault"]);
   assert.deepStrictEqual(values("<button (click)=\"palette.toggle()\" [routerLink]=\"'/docs'\">x</button>\n", "a.component.html"), ["handler (click) palette.toggle"]);
+  // unquoted attribute values (issue #1622)
+  assert.deepStrictEqual(
+    values('<a href=/orders>Orders</a>\n<form action=/login>\n  <input name=email id=email>\n  <button data-testid=save>Save</button>\n</form>\n', "index.html"),
+    ["field email", "id email", "link /login", "link /orders", "testid save"],
+  );
+  assert.deepStrictEqual(
+    values("<a href=/search?q=one>x</a>\n<a class=\"x y\" href = /spaced >s</a>\n<input name=email/>\n<a href=/users/{{id}}>u</a>\n<div id=user${id}></div>\n", "index.html"),
+    ["field email/", "link /search?q=one", "link /spaced"],
+  );
+  // the walk steps over framework attributes and quoted values, reads every target in a tag,
+  // keeps a trailing slash and accepts the testID alias
+  assert.deepStrictEqual(
+    values('<input (input)="update($event)" name=email id=email>\n<div data-testid=primary data-cy=secondary testID=save></div>\n<a href=/docs/>d</a>\n<input title=" name=wrong " name=city>\n<a title="<b href=/nope" href=/yes>y</a>\n', "index.html"),
+    ["field city", "field email", "handler (input) update", "id email", "link /docs/", "link /yes", "testid primary", "testid save", "testid secondary"],
+  );
+  assert.deepStrictEqual(values("<a {...props} href=/orders data-testid={id} data-cy=row>x</a>\n", "a.svelte"), ["link /orders", "testid row"]);
+  // a quoted `}` inside an expression does not end it, and inherited names such as constructor are not kinds
+  assert.deepStrictEqual(values('<a onclick={() => alert("}")} href=/orders>Orders</a>\n<a onclick={() => alert(`}${x}`)} {...rest} href=/tpl>T</a>\n', "a.svelte"), ["handler onclick alert", "handler onclick alert", "link /orders", "link /tpl"]);
+  assert.deepStrictEqual(values("<a constructor=x toString=y __proto__=z href=/ok>x</a>\n", "index.html"), ["link /ok"]);
+  assert.deepStrictEqual(values("<a href={url}>x</a>\n<a :href=url>y</a>\n<script>\nlet href = url;\nlet href=url;\nlet id=count;\nif (a<b) { let href=x; }\n</script>\n", "a.vue"), []);
+  assert.deepStrictEqual(values("<a href={url}>x</a>\n", "a.svelte"), []);
   // React Navigation's screens are routes for any navigator, wherever name sits (issue #1632)
   assert.deepStrictEqual(
     values('<Stack.Navigator>\n  <Stack.Screen name="Home" component={Home} />\n  <Stack.Screen name="Profile" component={Profile} />\n</Stack.Navigator>\n<Tab.Screen component={Feed} options={{ title: "name=x" }} name="Feed" />\n<Drawer.Screen\n  name={"Settings"}\n  component={Settings}\n/>\n<RootStack.Screen options={{ name: "nope" }} name=\'Modal\' />\nconst go = () => navigation.navigate("Profile");\n', "App.tsx"),
@@ -88,6 +109,7 @@ test("record reads where a form posts as a link", () => {
   assert.deepStrictEqual(values('<form action="/api/subscribe" method="POST"></form>\n', "a.html"), ["link /api/subscribe"]);
   const started = Date.now();
   for (const src of ['<form action="'.repeat(100000), 'formAction={"/a'.repeat(100000)]) extract(src, "a.tsx");
+  for (const src of ["<a " + "x=y ".repeat(50000), "<a x='".repeat(60000), "<a {".repeat(60000), '<a title="' + "<b ".repeat(80000), "<a x={" + "'a ".repeat(100000), "<a x={" + "'a' ".repeat(100000) + "} href=/x>"]) extract(src, "a.html");
   assert.ok(Date.now() - started < 2000, "hostile form actions should not stall record");
 });
 
