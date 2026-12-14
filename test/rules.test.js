@@ -428,6 +428,8 @@ const hostile = [
   ["unverified-claim", "js", "<p>" + repeat("1.1 times ", 300000)],
   ["accent-word", "js", repeat("<span className={`font-semibold ${", 300000)],
   ["tracked-caps-label", "css", "@apply " + repeat("tracking-wide ", 300000), "app.css"],
+  ["icon-tile", "css", repeat("@apply ", 300000), "app.css"],
+  ["icon-tile", "web", "<style>" + repeat(".a { @apply rounded-lg ", 300000), "a.vue"],
   ["edge-stripe", "css", repeat(".a { @apply ", 300000), "app.css"],
   ["edge-stripe", "css", repeat(".a { @apply border-l-4 x; ", 300000), "app.css"],
   ["decorative-blob", "css", repeat("@apply ", 300000), "app.css"],
@@ -1401,6 +1403,33 @@ test("icon-tile reads a tinted rounded square written in plain CSS", () => {
   ];
   for (const [src, file] of yes) assert.ok(flags("icon-tile", src, file), src);
   assert.deepStrictEqual(linesFor("icon-tile", tile(".feature-icon", "#eef2ff"), "site.css"), [1]);
+  // The same tile written with @apply is read like a class string (issue #1569).
+  const applied = (classes) => `.feature-icon {\n  @apply ${classes};\n}\n`;
+  assert.deepStrictEqual(
+    linesFor("icon-tile", applied("flex h-12 w-12 items-center justify-center rounded-lg bg-indigo-100 text-indigo-600"), "app.css"),
+    [2],
+  );
+  for (const classes of [
+    "flex h-12 w-12 items-center justify-center rounded-lg bg-white text-indigo-600",
+    "flex h-12 w-12 rounded-lg bg-indigo-100 text-indigo-600",
+    "flex h-20 w-20 items-center justify-center rounded-lg bg-indigo-100 text-indigo-600",
+    "flex h-6 w-6 items-center justify-center rounded-lg bg-indigo-100 text-indigo-600",
+  ]) assert.deepStrictEqual(linesFor("icon-tile", applied(classes), "app.css"), [], classes);
+  // A wrapped @apply declaration is read through its terminator, reported on the
+  // line the @apply starts on, in a sheet and in a web file's <style> block.
+  const wrapped = ".feature-icon { @apply flex h-12 w-12\n  items-center justify-center rounded-lg bg-indigo-100; }\n";
+  assert.deepStrictEqual(linesFor("icon-tile", wrapped, "app.css"), [1]);
+  assert.deepStrictEqual(linesFor("icon-tile", `<template><div /></template>\n<style>\n${wrapped}</style>\n`, "Hero.vue"), [3]);
+  // "@apply" in script strings is not a CSS declaration: the tile classes split
+  // across two strings do not combine into one, and markup text is not read.
+  assert.deepStrictEqual(
+    linesFor("icon-tile", 'const labels = ["@apply flex h-12 w-12", "items-center justify-center rounded-lg bg-indigo-100"];\n', "labels.tsx"),
+    [],
+  );
+  assert.deepStrictEqual(
+    linesFor("icon-tile", "<template><p>@apply flex h-12 w-12 items-center justify-center rounded-lg bg-indigo-100;</p></template>\n", "Hero.vue"),
+    [],
+  );
 });
 
 test("icon-tile in plain CSS stays quiet on circles, avatars, solid or white fills and other sizes", () => {
