@@ -125,8 +125,20 @@ test("record reads native handlers, test tags and routes", () => {
   const compose = "OutlinedTextField(value = vm.email, onValueChange = { vm.updateEmail(it) })\nSwitch(checked = vm.alerts, onCheckedChange = { vm.toggleAlerts(it) })\nAlertDialog(onDismissRequest = onDismiss, confirmButton = {})\n";
   assert.deepStrictEqual(values(compose, "a.kt"), ["handler onCheckedChange vm.toggleAlerts", "handler onDismissRequest onDismiss", "handler onValueChange vm.updateEmail"]);
   const composeStarted = Date.now();
-  for (const src of ["onValueChange = ".repeat(100000), "onCheckedChange = { ".repeat(50000), "onDismissRequest = " + "a".repeat(500000)]) extract(src, "a.kt");
+  for (const src of ["onValueChange = ".repeat(100000), "onCheckedChange = { ".repeat(50000), "onDismissRequest = " + "a".repeat(500000), "Modifier.clickable(".repeat(100000), "onLongClick(".repeat(100000), 'x.clickable("'.repeat(100000)]) extract(src, "a.kt");
   assert.ok(Date.now() - composeStarted < 2000, "hostile Compose handlers should not stall record");
+  // Compose Modifier.clickable's trailing lambda and combinedClickable's onLongClick (issue #1555)
+  const clickable = "Row(Modifier.clickable { vm.open() }) { Text(\"Order 42\") }\nBox(Modifier.combinedClickable(onClick = { vm.open() }, onLongClick = { vm.showMenu() }))\n";
+  assert.deepStrictEqual(values(clickable, "a.kt"), ["handler clickable vm.open", "handler onClick vm.open", "handler onLongClick vm.showMenu"]);
+  // the named onClick form is saved once, as onClick, not again as clickable
+  assert.deepStrictEqual(values("Row(Modifier.clickable(onClick = { vm.open() })) { }\nRow(Modifier.clickable(enabled = true, onClick = { vm.open() })) { }\n", "a.kt"), ["handler onClick vm.open", "handler onClick vm.open"]);
+  // a conditional body names the call inside it, not the if (issue #1555)
+  const conditional = "Row(Modifier.clickable { if (enabled) { vm.open() } })\nBox(Modifier.combinedClickable(onClick = { vm.open() }, onLongClick = { if (canShow(order)) vm.showMenu() }))\n";
+  assert.deepStrictEqual(values(conditional, "a.kt"), ["handler clickable vm.open", "handler onClick vm.open", "handler onLongClick vm.showMenu"]);
+  // clickable as a plain name is not the Modifier call, so it stays quiet (issue #1555)
+  assert.deepStrictEqual(values("fun Row(clickable: Boolean) {}\nval clickable: Boolean = true\n", "a.kt"), []);
+  // nested parens in the argument list still reach the trailing lambda (issue #1555)
+  assert.deepStrictEqual(values("Row(Modifier.clickable(enabled = canClick()) { vm.open() })\nRow(Modifier.clickable(enabled = canClick(), onClick = { vm.open() }))\nRow(Modifier.clickable(enabled = canClick(), onClickLabel = \"Open\") { vm.open() })\n", "a.kt"), ["handler clickable vm.open", "handler clickable vm.open", "handler onClick vm.open"]);
   // a Dart closure handler names its callee after the parameter list (issue #1355)
   const closures = "ElevatedButton(onPressed: () => _save())\nElevatedButton(onPressed: () { _cancel(); })\nGestureDetector(onTap: () => widget.onOpen(order))\nElevatedButton(onPressed: null)\n";
   assert.deepStrictEqual(values(closures, "a.dart"), ["handler onPressed _cancel", "handler onPressed _save", "handler onTap widget.onOpen"]);
