@@ -139,6 +139,18 @@ test("record reads links, fields, handlers, test ids, ids and routes in web mark
 });
 
 test("record reads htmx attributes as links (issue #1755)", () => {
+  // #1794: quoted and unquoted endpoints each produce one link.
+  assert.deepStrictEqual(
+    values('<button hx-post=/order\u00a0history\tdata-hx-get=/cart\fdata-hx-put=/cart/\u00a0{{id}}>Pay</button>', "a.html"),
+    ["link /cart", "link /order\u00a0history"],
+  );
+  for (const verb of ["get", "post", "put", "patch", "delete"]) {
+    for (const name of [`hx-${verb}`, `data-hx-${verb}`]) {
+      assert.deepStrictEqual(values(`<button ${name}=/checkout>Pay</button>`, "a.html"), ["link /checkout"]);
+      assert.deepStrictEqual(values(`<button ${name}="/checkout">Pay</button>`, "a.html"), ["link /checkout"]);
+    }
+  }
+  assert.deepStrictEqual(values('<div hx-get=/cart/{{id}} data-hx-post={url} hx-target=#list x-hx-put=/no data-hx-swap=innerHTML></div>', "a.html"), []);
   // htmx declares its request endpoint as an attribute.
   assert.deepStrictEqual(
     values('<button hx-post="/orders">Buy</button>\n<a hx-get="/cart">Cart</a>\n<form hx-put="/profile"><input name="email" /></form>\n', "a.html"),

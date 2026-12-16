@@ -466,6 +466,10 @@ function extract(text, file) {
     const kinds = Object.assign(Object.create(null), { href: "link", action: "link", formaction: "link", id: "id" });
     for (const name of ["data-testid", "data-test-id", "data-test", "data-cy", "data-qa", "data-e2e", "testid"]) kinds[name] = "testid";
     const fieldTags = new Set(["input", "select", "textarea"]);
+    // #1794: htmx request URLs can be unquoted in either spelling.
+    for (const verb of ["get", "post", "put", "patch", "delete"]) {
+      kinds[`hx-${verb}`] = kinds[`data-hx-${verb}`] = "link";
+    }
     const noClose = {};
     let ends;
     const skipBraces = (at) => {
@@ -511,7 +515,8 @@ function extract(text, file) {
           continue;
         }
         const valueStart = j;
-        while (j < code.length && !/[\s>]/.test(code[j])) j++;
+        // Only ASCII whitespace or > ends an unquoted HTML value. A nonbreaking space can be part of a URL.
+        while (j < code.length && !/[ \t\n\f\r>]/.test(code[j])) j++;
         i = j;
         const value = code.slice(valueStart, j);
         const kind = name === "name" ? (fieldTags.has(tag) ? "field" : null) : kinds[name];
