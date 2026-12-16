@@ -73,7 +73,7 @@ function callee(expression) {
   while (/^if\s*\(/.test(body)) {
     const end = closeParen(body, body.indexOf("("));
     if (end === -1) break;
-    body = body.slice(end).replace(/^\s*(?:\{\s*)?/, "").replace(/^return(?:@[A-Za-z_$][\w$]*)?\s*;\s*/, "").replace(/^(?:await|return|void)\s+/, "");
+    body = body.slice(end).replace(/^\s*(?:\{\s*)?/, "").replace(/^return(?:@[A-Za-z_$][\w$]*)?\s*(?:;|\r?\n)\s*/, "").replace(/^(?:await|return|void)\s+/, "");
   }
   // #1412: a Kotlin method reference keeps its method, vm::save and ::logOut
   const ref = /^((?:[A-Za-z_$][\w$.]*)?::[A-Za-z_$][\w$]*)/.exec(body);
@@ -641,7 +641,7 @@ function extract(text, file) {
     // Braces are paired once, as for .onSubmit, so unclosed lambdas don't rescan each other. String
     // contents are masked first, as for Flutter's route table, so a listener named in a string is not
     // read and a brace in a string doesn't move a lambda's end.
-    if (stack === "kotlin" && /setOn(?:Long)?ClickListener/.test(code)) {
+    if (stack === "kotlin" && /setOn(?:LongClick|Click|CheckedChange)Listener/.test(code)) {
       const masked = code.split("");
       for (const lit of stringLiterals(code, "kotlin")) {
         const end = lit.closed ? lit.from + lit.contents.length + (lit.from - lit.start) : lit.from + lit.contents.length;
@@ -649,20 +649,24 @@ function extract(text, file) {
       }
       const text = masked.join("");
       const ends = braceEnds(text);
-      const listener = /\.\s*(setOnClickListener|setOnLongClickListener)\s*(?=[{(])/g;
+      const listener = /\.\s*(setOnClickListener|setOnLongClickListener|setOnCheckedChangeListener)\s*(?=[{(]|[A-Za-z_]\w*@\s*\{)/g;
       for (let m; (m = listener.exec(text)); ) {
         const at = m.index + m[0].length;
         let open = at;
-        if (text[at] === "(") {
-          const lambda = /^\(\s*(?:[A-Z][\w.]*\s*)?(?=\{)/.exec(text.slice(at, at + 200));
-          if (lambda) open = at + lambda[0].length;
+        if (text[open] === "(") {
+          const emptyParen = /^\(\s*\)\s*(?=(?:[A-Za-z_]\w*@\s*)?\{)/.exec(text.slice(open, open + 200));
+          open += emptyParen ? emptyParen[0].length : /^\(\s*/.exec(text.slice(open))[0].length;
         }
+        const sam = /^(?:(?:[A-Za-z_]\w*\.)*(?:OnClickListener|OnLongClickListener|OnCheckedChangeListener)\b\s*(?:\(\s*(?=[A-Za-z_:]|\{)|\s*(?=(?:[A-Za-z_]\w*@\s*)?\{))|[A-Z]\w*\s*(?:\(\s*)?(?=(?:[A-Za-z_]\w*@\s*)?\{))/.exec(text.slice(open, open + 200));
+        if (sam) open += sam[0].length;
+        const label = /^[A-Za-z_]\w*@\s*(?=\{)/.exec(text.slice(open, open + 200));
+        if (label) open += label[0].length;
         let value;
         if (text[open] === "{") {
           const end = ends.get(open);
           value = end === undefined ? null : text.slice(open + 1, end).replace(/^\s*(?:[A-Za-z_]\w*\s*(?::\s*[\w.?]+\s*)?(?:,\s*[A-Za-z_]\w*\s*(?::\s*[\w.?]+\s*)?)*)?->/, "");
         } else {
-          value = valueAfter(text, at + 1);
+          value = valueAfter(text, open);
         }
         const name = value == null ? null : callee(value);
         if (name && !/^(?:true|false|null|this)$/.test(name)) add("handler", `${m[1]} ${name}`, m.index);
