@@ -8048,7 +8048,9 @@ const rules = [
       // #1429: Mantine's TextInput, only from its import since React Native has a TextInput too
       const mantineText = [...matches(/import\s*\{([^{}]*)\}\s*from\s*["']@mantine\/core["']/, code)].some((m) => /\bTextInput\b/.test(m[1]));
       // MUI and Fluent UI's TextField and Vuetify's v-text-field render a bare <input> too
-      const fieldNames = String.raw`input|textarea|Input|Textarea|Field(?:\.Input)?|FastField|NumberInput|PasswordInput|DateInput|TimeInput|Input\.(?:TextArea|Search)|TextareaAutosize|InputBase|OutlinedInput|FilledInput|InputTextarea|TextField|v-text-field|VTextField${mantineText ? "|TextInput" : ""}`;
+      // Element Plus, Quasar, Ant Design Vue, Naive UI and PrimeVue expose input components (issue #1765).
+      const vueInputNames = "el-input|ElInput|q-input|QInput|a-input|AInput|n-input|NInput|InputText";
+      const fieldNames = String.raw`input|textarea|Input|Textarea|Field(?:\.Input)?|FastField|NumberInput|PasswordInput|DateInput|TimeInput|Input\.(?:TextArea|Search)|TextareaAutosize|InputBase|OutlinedInput|FilledInput|InputTextarea|TextField|v-text-field|VTextField|${vueInputNames}${mantineText ? "|TextInput" : ""}`;
       // Ids a <label for/htmlFor> in this file points to (static strings only).
       const labelledBy = new Set();
       const attrValue = (v) => v.replace(/^[{"'\s]+|[}"'\s]+$/g, "");
@@ -8112,16 +8114,93 @@ const rules = [
       // A form item that carries its label as a prop labels the field inside it: antd's
       // <Form.Item label="Email">, Element's <el-form-item label>, Ant Design Vue's
       // <a-form-item>, Naive UI's <n-form-item> and TDesign's <t-form-item> (issue #963).
-      for (const m of matches(/<(Form\.Item|FormItem|el-form-item|ElFormItem|a-form-item|AFormItem|n-form-item|NFormItem|t-form-item|TFormItem)(?=[\s/>])/g, code)) {
+      const formItems = /<(Form\.Item|FormItem|el-form-item|ElFormItem|a-form-item|AFormItem|n-form-item|NFormItem|t-form-item|TFormItem)(?=[\s/>])/g;
+      // #1765: these value controls make a bound wrapper label ambiguous, but they
+      // are not themselves placeholder-only text fields.
+      const vueControls = String.raw`(?:el|a|n|t)-(?:select|date-picker|time-picker|input-number|cascader|switch|checkbox(?:-group)?|radio(?:-group)?|slider)|(?:El|A|N|T)(?:Select|DatePicker|TimePicker|InputNumber|Cascader|Switch|Checkbox(?:Group)?|Radio(?:Group)?|Slider)`;
+      const boundFormFields = new RegExp(`<(?:${fieldNames}|select|${vueControls})(?=[\\s/>])`);
+      const emptyLabel = /^(?:null|undefined|false|(["'`])\s*\1)$/;
+      const hasLabelValue = (value, bound) => {
+        const literal = /^(?:"([^"]*)"|'([^']*)')/.exec(value);
+        const inner = (literal?.[1] ?? literal?.[2] ?? "").trim();
+        return Boolean(value && (!literal || (inner && (!bound || !emptyLabel.test(inner)))));
+      };
+      for (const m of matches(formItems, code)) {
         if (fieldBudget.spent > SCAN_BUDGET) break;
         const tagClose = budgetedTagEnd(code, m.index + m[0].length, fieldBudget);
         if (tagClose === -1 || code[tagClose - 1] === "/") continue;
         const tag = code.slice(m.index, tagClose);
-        if (!/\slabel\s*=/.test(tag) || /\slabel\s*=\s*(?:""|'')/.test(tag)) continue;
+        // #1765: a Vue bound label is a prop too, but a quoted lookalike or empty value is not.
+        const label = ownTagAttribute(tag, /(?<=\s)(v-bind:|:)?label\s*=\s*/);
+        if (!label) continue;
+        if (!hasLabelValue(tag.slice(label.index + label[0].length), label[1])) continue;
         const close = code.indexOf(`</${m[1]}>`, tagClose + 1);
         fieldBudget.spent += close === -1 ? code.length : close - tagClose;
-        if (close !== -1) wrapped.push([m.index, close]);
+        if (close === -1) continue;
+        if (label[1]) {
+          // A shared label for a group (or a nested form item) does not name each control.
+          const body = code.slice(tagClose + 1, close);
+          const fields = matches(boundFormFields, body);
+          if (fields.next().done || !fields.next().done || !matches(formItems, body).next().done) continue;
+        }
+        wrapped.push([m.index, close]);
       }
+      // #1765: Quasar renders a custom label only when its label-slot prop is enabled.
+      // Look for a non-empty, direct label slot, not a nested component's slot.
+      const staticallyHidden = (attrs) => {
+        const own = ownTagAttributeScanner(attrs, 0);
+        for (const m of matches(/(?<=\s)v-(?:if|show)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/, attrs)) {
+          if (!own(m.index)) continue;
+          const value = (m[1] ?? m[2] ?? m[3]).trim();
+          if (value === "0" || emptyLabel.test(value)) return true;
+        }
+        return false;
+      };
+      const hasQuasarLabelSlot = (attrs, from, budget) => {
+        const prop = ownTagAttribute(attrs, /(?<=\s)(v-bind:|:)?(?:label-slot|labelSlot)(?=[\s=/]|$)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/);
+        if (!prop) return false;
+        const value = (prop[2] ?? prop[3] ?? prop[4] ?? "").trim();
+        if (prop[1] ? value !== "true" : value !== "" && value !== "label-slot") return false;
+        const tags = /<(\/?)([A-Za-z][\w:.-]*)(?=[\s/>])/g;
+        const open = [];
+        let visibleFrom = -1;
+        let hiddenDepth = -1;
+        const visible = [];
+        tags.lastIndex = from;
+        for (let t; budget.spent <= SCAN_BUDGET && (t = tags.exec(code)); ) {
+          const start = tags.lastIndex;
+          const end = budgetedTagEnd(code, start, budget);
+          budget.spent += start - from;
+          if (end === -1 || budget.spent > SCAN_BUDGET) return false;
+          from = tags.lastIndex = end + 1;
+          if (t[1]) {
+            if (open.pop() !== t[2]) return false;
+            if (open.length === hiddenDepth) {
+              visibleFrom = end + 1;
+              hiddenDepth = -1;
+            }
+            if (visibleFrom !== -1 && !open.length) {
+              visible.push(code.slice(visibleFrom, t.index));
+              const body = visible.join(" ");
+              return /\S/.test(shownText(body, budget)) || [...matches(/\{\{([\s\S]*?)\}\}/, body)].some((m) => {
+                const expr = m[1].trim();
+                return expr && !emptyLabel.test(expr);
+              });
+            }
+          } else if (code[end - 1] !== "/" && !VOID_TAG.test(t[2])) {
+            if (!open.length && t[2] === "template") {
+              const slotAttrs = code.slice(start, end);
+              if (ownTagAttribute(slotAttrs, /(?<=\s)(?:#|v-slot:)label(?=[\s=]|$)/) && !staticallyHidden(slotAttrs)) visibleFrom = end + 1;
+            } else if (visibleFrom !== -1 && hiddenDepth === -1 && staticallyHidden(code.slice(start, end))) {
+              // Do not count text or interpolations in a statically hidden subtree.
+              visible.push(code.slice(visibleFrom, t.index));
+              hiddenDepth = open.length;
+            }
+            open.push(t[2]);
+          }
+        }
+        return false;
+      };
       const hits = [];
       const budget = { spent: 0 };
       // Include Angular ARIA bindings (issue #638) and label props on UI components.
@@ -8133,8 +8212,10 @@ const rules = [
         const end = budgetedTagEnd(code, m.index, budget);
         const tag = code.slice(m.index, end === -1 ? undefined : end);
         if (!placeholderAttr.test(tag)) continue;
-        // Formik's <Field> / <FastField> render a real input and take a label prop.
-        const component = /^<[IT]/.test(tag) || /^<(?:Field(?:\.Input)?|FastField|NumberInput|PasswordInput|DateInput|TimeInput|Input\.(?:TextArea|Search)|TextareaAutosize|InputBase|OutlinedInput|FilledInput|InputTextarea|ion-input|ion-textarea|v-text-field|VTextField)(?=[\s/>])/.test(tag);
+        const component = m[0] !== "<input" && m[0] !== "<textarea";
+        // #1765: Quasar supports a label prop; the other newly matched Vue inputs do not.
+        const quasarInput = /^<(?:q-input|QInput)$/.test(m[0]);
+        const usesLabelProp = component && !/^<(?:el-input|ElInput|a-input|AInput|n-input|NInput|InputText)$/.test(m[0]);
         let labelled = false;
         let previous = "";
         walkTag(tag, m[0].length, (i, quote) => {
@@ -8144,9 +8225,12 @@ const rules = [
           if (quote || afterEquals || !/\s/.test(tag[i - 1])) return;
           labelAttr.lastIndex = i;
           const attr = labelAttr.exec(tag);
-          if (attr && (!attr[1] || component)) labelled = true;
+          if (attr && (!attr[1] || (usesLabelProp &&
+              (!quasarInput || hasLabelValue(tag.slice(i + attr[0].length).trimStart(), attr[1] !== "label"))))) labelled = true;
         });
         if (labelled) continue;
+        if (quasarInput && end !== -1 && code[end - 1] !== "/" &&
+            hasQuasarLabelSlot(tag.slice(m[0].length), end + 1, budget)) continue;
         // MUI hands the inner input its aria-label through inputProps or slotProps
         if (component && /["']aria-label(?:ledby)?["']\s*:/.test(tag)) {
           continue;

@@ -5040,6 +5040,16 @@ test("placeholder-label reads MUI's TextField and Vuetify's v-text-field", () =>
   assert.deepStrictEqual(rulesFor('<TextField placeholder="Email" fullWidth />\n', "a.tsx"), ["placeholder-label"]);
   assert.deepStrictEqual(rulesFor('<v-text-field placeholder="Email" />\n', "a.vue"), ["placeholder-label"]);
   assert.deepStrictEqual(rulesFor('<VTextField placeholder="Email" />\n', "a.vue"), ["placeholder-label"]);
+  // #1765: also check Element Plus, Quasar, Ant Design Vue, Naive UI and PrimeVue.
+  for (const tag of ["el-input", "ElInput", "q-input", "QInput", "a-input", "AInput", "n-input", "NInput", "InputText"]) {
+    assert.deepStrictEqual(rulesFor(`<${tag} placeholder="Search orders" />\n`, "a.vue"), ["placeholder-label"], tag);
+    const plainLabel = tag === "q-input" || tag === "QInput" ? [] : ["placeholder-label"];
+    assert.deepStrictEqual(rulesFor(`<${tag} label="Search orders" placeholder="Search orders" />\n`, "a.vue"), plainLabel, tag);
+    assert.deepStrictEqual(rulesFor(`<${tag} aria-label="Search orders" placeholder="Search orders" />\n`, "a.vue"), [], tag);
+  }
+  assert.deepStrictEqual(rulesFor('<el-form-item label="Email"><el-input placeholder="you@example.com" /></el-form-item>\n', "a.vue"), []);
+  assert.deepStrictEqual(rulesFor('<el-form-item><el-input placeholder="you@example.com" /></el-form-item>\n', "a.vue"), ["placeholder-label"]);
+  assert.deepStrictEqual(rulesFor('<q-input-extra placeholder="Search orders" />\n', "a.vue"), []);
   for (const [src, file] of [
     ['<TextField label="Email" placeholder="you@x.com" />\n', "a.tsx"],
     ['<TextField label={t("email")} placeholder="you@x.com" />\n', "a.tsx"],
@@ -5063,6 +5073,90 @@ test("placeholder-label reads a label carried by the form item", () => {
   // No label prop, or an empty one, still reports.
   assert.deepStrictEqual(rulesFor('<Form.Item><Input placeholder="you@x.com" /></Form.Item>\n', "a.tsx"), ["placeholder-label"]);
   assert.deepStrictEqual(rulesFor('<Form.Item label=""><Input placeholder="you@x.com" /></Form.Item>\n', "a.tsx"), ["placeholder-label"]);
+});
+
+test("placeholder-label recognizes bound Vue form item labels (issue #1765)", () => {
+  const hits = (src) => scanSource(src, "a.vue", { kind: "web" }).filter((f) => f.rule === "placeholder-label").length;
+  for (const [wrapper, field] of [
+    ["el-form-item", "el-input"], ["ElFormItem", "ElInput"],
+    ["a-form-item", "a-input"], ["AFormItem", "AInput"],
+    ["n-form-item", "n-input"], ["NFormItem", "NInput"],
+  ]) {
+    for (const bound of [":label", "v-bind:label"]) {
+      assert.equal(hits(`<${wrapper} ${bound}="'Email'"><${field} placeholder="Email" /></${wrapper}>`), 0, wrapper);
+      assert.equal(hits(`<${wrapper} ${bound}="t('email')"><${field} placeholder="Email" /></${wrapper}>`), 0, wrapper);
+      assert.equal(hits(`<${wrapper} ${bound}="' '"><${field} placeholder="Email" /></${wrapper}>`), 1, wrapper);
+      assert.equal(hits(`<${wrapper} ${bound}="null"><${field} placeholder="Email" /></${wrapper}>`), 1, wrapper);
+    }
+    assert.equal(hits(`<${wrapper} title=":label='fake'"><${field} placeholder="Email" /></${wrapper}>`), 1, wrapper);
+    assert.equal(hits(`<${wrapper} :label="emailLabel"><${field} /><${field} placeholder="Phone" /></${wrapper}>`), 1, wrapper);
+  }
+});
+
+test("placeholder-label counts other value controls in bound Vue form items (issue #1765)", () => {
+  const hits = (src) => scanSource(src, "a.vue", { kind: "web" }).filter((f) => f.rule === "placeholder-label").length;
+  for (const [wrapper, input, companion] of [
+    ["el-form-item", "el-input", "el-select"],
+    ["ElFormItem", "ElInput", "ElDatePicker"],
+    ["a-form-item", "a-input", "a-select"],
+    ["NFormItem", "NInput", "NSelect"],
+    ["t-form-item", "InputText", "TTimePicker"],
+  ]) {
+    assert.equal(hits(`<${wrapper} :label="group"><${input} placeholder="Email" /><${companion} /></${wrapper}>`), 1, companion);
+    assert.equal(hits(`<${wrapper} :label="email"><${input} placeholder="Email" /><${companion}-note /></${wrapper}>`), 0, companion);
+  }
+  assert.equal(hits('<el-form-item :label="email"><el-input placeholder="Email" /><span>Hint</span><button>Clear</button></el-form-item>'), 0);
+  assert.equal(hits('<el-form-item :label="group"><el-input placeholder="Email" /><select aria-label="Country"></select></el-form-item>'), 1);
+  assert.equal(hits('<el-select placeholder="Choose" />'), 0, "companion tags are counted, not reported as inputs");
+});
+
+test("placeholder-label ignores statically hidden Quasar label slots (issue #1765)", () => {
+  const hits = (src) => scanSource(`<q-input label-slot placeholder="Email">${src}</q-input>`, "a.vue", { kind: "web" }).filter((f) => f.rule === "placeholder-label").length;
+  for (const src of [
+    '<template #label v-if="false">Email</template>',
+    '<template #label v-show="false"><b>Email</b></template>',
+    "<template #label><span v-if='false'>Email</span></template>",
+    '<template #label><span v-show="false"><b>{{ emailLabel }}</b></span></template>',
+    '<template #label><div v-if="false"><span v-show="true">Email</span></div></template>',
+    '<template #label><span v-if="0">Email</span></template>',
+    '<template #label><span v-if="true" v-show="false">Email</span></template>',
+  ]) assert.equal(hits(src), 1, src);
+  for (const src of [
+    '<template #label v-if="true">Email</template>',
+    '<template #label><span v-show="mayShow">Email</span></template>',
+    '<template #label><span v-if="false">Hidden</span><b>Email</b></template>',
+    '<template #label><span v-show="false">Hidden</span><b>{{ emailLabel }}</b></template>',
+    `<template #label><span title='v-if="false"'>Email</span></template>`,
+  ]) assert.equal(hits(src), 0, src);
+});
+
+test("placeholder-label requires an enabled, populated Quasar label slot (issue #1765)", () => {
+  const hits = (src) => scanSource(src, "a.vue", { kind: "web" }).filter((f) => f.rule === "placeholder-label").length;
+  assert.equal(hits('<q-input label-slot placeholder="Email"><template #label>Email</template></q-input>'), 0);
+  assert.equal(hits('<QInput :label-slot="true" placeholder="Email"><template #prepend><QIcon /></template><template v-slot:label><span>Email</span></template></QInput>'), 0);
+  assert.equal(hits('<QInput label-slot placeholder="Email"><template #label>{{ emailLabel }}</template></QInput>'), 0);
+  for (const src of [
+    '<q-input placeholder="Email"><template #label>Email</template></q-input>',
+    '<q-input :label-slot="false" placeholder="Email"><template #label>Email</template></q-input>',
+    '<q-input title="label-slot" placeholder="Email"><template #label>Email</template></q-input>',
+    '<q-input label-slot placeholder="Email" />',
+    '<q-input label=" " placeholder="Email" />',
+    '<q-input :label="null" placeholder="Email" />',
+    '<q-input label-slot placeholder="Email"><template #label> <!-- comment --> </template></q-input>',
+    '<q-input label-slot placeholder="Email"><template #label><QIcon /></template></q-input>',
+    '<q-input label-slot placeholder="Email"><template #label>{{ null }}</template></q-input>',
+    '<q-input label-slot placeholder="Email"><template #prepend><Other><template #label>Email</template></Other></template></q-input>',
+    '<q-input label-slot placeholder="Email" /><q-input label-slot><template #label>Other</template></q-input>',
+  ]) assert.equal(hits(src), 1, src);
+});
+
+test("placeholder-label does not treat PrimeVue styling wrappers as labels (issue #1765)", () => {
+  const hits = (src) => scanSource(src, "a.vue", { kind: "web" }).filter((f) => f.rule === "placeholder-label").length;
+  for (const wrapper of ["FloatLabel", "IftaLabel"]) {
+    assert.equal(hits(`<${wrapper}><InputText id="email" placeholder="Email" /><label for="email">Email</label></${wrapper}>`), 0);
+    assert.equal(hits(`<${wrapper}><InputText placeholder="Email" /><label>Email</label></${wrapper}>`), 1);
+    assert.equal(hits(`<${wrapper}><InputText aria-label="Email" placeholder="Email" /></${wrapper}>`), 0);
+  }
 });
 
 test("placeholder-label flags inputs that use a placeholder as their only label", () => {
