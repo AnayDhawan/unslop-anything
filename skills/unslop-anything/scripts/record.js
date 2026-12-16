@@ -567,6 +567,29 @@ function extract(text, file) {
       // #1630: UIKit's addTarget(self, action: #selector(logIn), for: ...) and UIBarButtonItem's action:,
       // by method name: #selector(self.logIn) and #selector(resetPassword(_:)) record logIn and resetPassword
       each(/\baction\s*:\s*#selector\s*\(\s*(?:[A-Za-z_]\w*\s*\.\s*)*([A-Za-z_]\w*)/, (m) => add("handler", `action ${m[1]}`, m.index));
+      // #1802: TextField, SecureField, TextEditor and .searchable bind their value as text: $email, as
+      // v-model does on the web; a text: with no $ binding, or on any other call, is not a field.
+      // Names may be Unicode ($café) and keep subscripts ($names[0]); dots stay on one line, so a
+      // .padding() modifier on the next line is not part of the name; string literals are not read.
+      if (/\btext\s*:\s*\$/.test(code)) {
+        const inString = new Uint8Array(code.length);
+        for (const lit of stringLiterals(code, "swift")) {
+          const end = lit.closed ? lit.from + lit.contents.length + (lit.from - lit.start) : lit.from + lit.contents.length;
+          inString.fill(1, lit.start, end);
+        }
+        const name = String.raw`[\p{L}\p{Nl}_][\p{L}\p{N}\p{M}_]*(?:\[[^\[\]\n]{0,200}\])*`;
+        const binding = new RegExp(String.raw`\btext\s*:\s*\$(${name}(?:[ \t]*\.[ \t]*${name})*)`, "u");
+        let skipUntil = 0;
+        each(/(?:\b(?:TextField|SecureField|TextEditor)|\.\s*searchable)\s*\(/, (m) => {
+          const at = m.index + m[0].length - 1;
+          if (inString[m.index] || at < skipUntil) return;
+          // an unclosed call skips the window closeParen already scanned, so repeats stay linear
+          const end = closeParen(code, at);
+          skipUntil = end === -1 ? at + 4000 : end;
+          const b = binding.exec(code.slice(at, skipUntil));
+          if (b && !inString[at + b.index]) add("field", b[1].replace(/[ \t]*\.[ \t]*/g, "."), at + b.index);
+        });
+      }
       let ends;
       // #1777: a List's .onDelete and .onMove (swipe to delete, drag to reorder) take the action
       // as perform: name or a trailing closure, whose parameters (`offsets in`) are skipped

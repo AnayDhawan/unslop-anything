@@ -559,13 +559,31 @@ test("record reads native handlers, test tags and routes", () => {
   // SwiftUI's .onSubmit and .refreshable handlers (issue #1556); plain
   // declarations with those names are not handlers and stay quiet
   const swiftui = 'TextField("Search", text: $query)\n  .onSubmit { viewModel.search() }\nList(viewModel.results) { Text($0.name) }\n  .refreshable { try? await viewModel.reload() }\nButton("Clear") { viewModel.clear() }\nlet refreshable = settings.canRefresh\nlet onSubmit = settings.canSubmit\n';
-  assert.deepStrictEqual(values(swiftui, "SearchView.swift"), ["handler action viewModel.clear", "handler onSubmit viewModel.search", "handler refreshable viewModel.reload"]);
+  assert.deepStrictEqual(values(swiftui, "SearchView.swift"), ["field query", "handler action viewModel.clear", "handler onSubmit viewModel.search", "handler refreshable viewModel.reload"]);
+  // SwiftUI's TextField and SecureField bound with text: $name save the field; an unbound text: does not (issue #1802)
+  assert.deepStrictEqual(
+    values('Form {\n    TextField("Email", text: $email)\n    SecureField("Password", text: $password)\n    TextField("Name", text: $viewModel.name)\n    Text(verbatim: name)\n    Label(text: title)\n    Button("Log in") { viewModel.logIn() }\n}\n', "LoginView.swift"),
+    ["field email", "field password", "field viewModel.name", "handler action viewModel.logIn"],
+  );
+  // a binding's dots stay on one line, and text: $x inside a string literal is not a field
+  assert.deepStrictEqual(
+    values('TextField("Search", text: $query\n    .animation())\nTextField("Zip", text: $form . zip)\nText("TextField(\\"x\\", text: $draft)")\nText("\\(label) TextField(text: $note)")\nlet raw = #"TextField(text: $raw)"#\nlet doc = """\n    TextField(text: $multi)\n    """\n', "SearchView.swift"),
+    ["field form.zip", "field query"],
+  );
+  // only a text input's own text: is a field; names may be Unicode and keep their subscript
+  assert.deepStrictEqual(
+    values('saveDraft(text: $draft)\nTextField("Café", text: $café)\nTextField("名前", text: $名前)\nTextField("Name", text: $names[0])\nTextField("Name", text: $rows[i].title)\nTextEditor(text: $notes)\nList { }.searchable(text: $query)\n', "FormView.swift"),
+    ["field café", "field names[0]", "field notes", "field query", "field rows[i].title", "field 名前"],
+  );
+  const bindingStarted = process.cpuUsage();
+  for (const src of ["TextField(text: $a".repeat(100000), "TextField(text: $a" + " .b".repeat(200000), '"TextField(text: $x'.repeat(100000), "TextField(".repeat(100000) + "text: $a", "TextField(text: $a" + "[0]".repeat(200000)]) extract(src, "a.swift");
+  assert.ok(cpuMs(bindingStarted) < 2000, "hostile SwiftUI bindings should not stall record");
   // a List's .onDelete and .onMove, by name or as a trailing closure; a plain declaration stays quiet (issue #1777)
   const listActions = "List {\n    ForEach(orders) { order in\n        Text(order.title)\n    }\n    .onDelete(perform: deleteOrders)\n    .onMove(perform: moveOrders)\n}\n.refreshable { await viewModel.reload() }\nForEach(items) { Text($0.name) }\n  .onDelete { viewModel.delete(at: $0) }\n  .onMove { from, to in viewModel.move(from: from, to: to) }\nForEach(drafts) { Text($0.title) }\n  .onDelete { offsets in drafts.remove(atOffsets: offsets) }\n  .onDelete(perform: { [weak store] offsets in store?.purge(offsets) })\n  .onMove { (\n    from: IndexSet,\n    to: Int\n  ) in\n    store.reorder(from, to)\n  }\nlet onDelete = settings.canDelete\n";
   assert.deepStrictEqual(values(listActions, "OrdersView.swift"), ["handler onDelete deleteOrders", "handler onDelete drafts.remove", "handler onDelete store.purge", "handler onDelete viewModel.delete", "handler onMove moveOrders", "handler onMove store.reorder", "handler onMove viewModel.move", "handler refreshable viewModel.reload"]);
   // a Task-wrapped call records the call inside it, for action closures too
   const tasked = 'TextField("Search", text: $query)\n  .onSubmit { Task { await viewModel.search() } }\n  .onSubmit(of: .text) { try! viewModel.validate() }\nList(viewModel.results) { Text($0.name) }\n  .refreshable { try await viewModel.reload() }\nButton("Save") { Task { await viewModel.save() } }\n';
-  assert.deepStrictEqual(values(tasked, "SearchView.swift"), ["handler action viewModel.save", "handler onSubmit viewModel.search", "handler onSubmit viewModel.validate", "handler refreshable viewModel.reload"]);
+  assert.deepStrictEqual(values(tasked, "SearchView.swift"), ["field query", "handler action viewModel.save", "handler onSubmit viewModel.search", "handler onSubmit viewModel.validate", "handler refreshable viewModel.reload"]);
   const dartStarted = process.cpuUsage();
   for (const src of ["onPressed: (".repeat(100000), "onPressed: (" + "a".repeat(500000) + ") => x()", "onTap: () async => ".repeat(50000), "routes: {".repeat(100000), "routes: {".repeat(50000) + "}".repeat(50000), "routes: {" + "'a".repeat(200000) + "}", "routes: {" + "(".repeat(100000) + "}", "routes: <".repeat(100000)]) extract(src, "a.dart");
   assert.ok(cpuMs(dartStarted) < 2000, "hostile Dart closures and route tables should not stall record");
