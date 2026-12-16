@@ -263,7 +263,7 @@ function extract(text, file) {
   each(/(?<![\w$.])(?:window\.)?location\s*\.\s*(?:assign|replace)\s*\(\s*["'`]([^"'`\s]+)["'`]/, (m) => add("link", m[1], m.index));
   each(/(?<![\w$.])(?:window\.)?history\s*\.\s*(?:pushState|replaceState)\s*\([^,()]+,[^,()]+,\s*["'`]([^"'`\s]+)["'`]/, (m) => add("link", m[1], m.index));
   each(/(?<![\w$.])window\s*\.\s*open\s*\(\s*["'`]([^"'`\s]+)["'`]/, (m) => add("link", m[1], m.index));
-  each(/(?<![\w$])(?:\$?\w*[Rr]outer|navigation|history)\s*\??\.\s*(?:push|replace)\s*\(\s*\{\s*pathname\s*:\s*["'`]([^"'`\s]+)["'`]/, (m) => add("link", m[1], m.index));
+  each(/(?<![\w$])(?:\$?\w*[Rr]outer|navigation|history)\s*\??\.\s*(?:push|replace)\s*\(\s*\{\s*(?:pathname|name)\s*:\s*["'`]([^"'`\s]+)["'`]/, (m) => add("link", m[1], m.index));
 
   // SvelteKit's goto, only where it comes from $app/navigation
   if(/["']\$app\/navigation["']/.test(code)) {
