@@ -434,9 +434,111 @@ test("record reads router calls without picking up ordinary push and replace cal
     "Get.toNamed('/account' '/nope');",
   ].join("\n");
   assert.deepStrictEqual(values(getx, "settings_button.dart").filter((v) => v.startsWith("link ")), ["link /cart", "link /home", "link /login", "link /settings", "link /tags"]);
+
+  // Angular's route config preserves literal redirect destinations separately from route paths (#1801).
+  const angularRoutes = [
+    'import { Routes } from "@angular/router";',
+    'export const routes: Routes = [',
+    '  { path: "", redirectTo: "/orders", pathMatch: "full" },',
+    '  { path: "orders", component: OrdersComponent },',
+    '  { path: "old-orders", "redirectTo": "orders" },',
+    "  { redirectTo: '/new' },",
+    '  { redirectTo: `/user/${id}` },',
+    '  { redirectTo: "/computed/" + id },',
+    '  { redirectTo: redirectForUser },',
+    '  { emailRedirectTo: "/email" },',
+    '];',
+    "// { redirectTo: '/comment' }",
+    "const example = \"{ redirectTo: '/example' }\";",
+  ].join("\n");
+  assert.deepStrictEqual(values(angularRoutes, "app.routes.ts"), [
+    "link /new", "link /orders", "link orders", "route old-orders", "route orders",
+  ]);
+
   const started = Date.now();
   for (const src of ["Navigator.of(".repeat(100000), "Navigator.of(" + "a".repeat(500000), "context.go(".repeat(100000), "Navigator . of ( x ) . pushNamed ( a , ".repeat(30000)]) extract(src, "a.dart");
   assert.ok(Date.now() - started < 2000, "hostile router calls should not stall record");
+});
+
+test("record ignores Angular-looking text inside a regex literal (issue #1801)", () => {
+  assert.deepStrictEqual(values("const pattern = /{ redirectTo: 'orders' }/;", "app.routes.ts"), []);
+});
+
+test("record keeps Angular redirects after a regex containing a quote (issue #1801)", () => {
+  assert.deepStrictEqual(values('const quote = /"/; const routes = [{ redirectTo: "/orders" }];', "app.routes.ts"), ["link /orders"]);
+});
+
+test("record keeps Angular redirects after regex character classes and division (issue #1801)", () => {
+  assert.deepStrictEqual(values('const quote = /["/]/g; const ratio = total / count; const routes = [{ redirectTo: "/cart" }];', "app.routes.ts"), ["link /cart"]);
+});
+
+test("record keeps static Angular route destinations separate from settings (issue #1801)", () => {
+  const file = "app.routes.ts";
+  const source = [
+    'import { Routes, provideRouter, RouterModule } from "@angular/router";',
+    'const settings = { redirectTo: "/release-notes" };',
+    'export const routes: Routes = [',
+    '  { path: "", redirectTo: "/orders" as const, data: { redirectTo: "/tooltip" } },',
+    '  { path: "nested", children: [{ path: "", redirectTo: "/nested-home" }] },',
+    '];',
+    'provideRouter([{ path: "profile", redirectTo: "/account" }]);',
+    'RouterModule.forChild([{ path: "legacy", redirectTo: "/home" }]);',
+  ].join("\n");
+
+  withProject({ [file]: source }, (root) => {
+    const result = run(root, ["."]);
+    assert.strictEqual(result.status, 0, result.stderr);
+    const record = JSON.parse(fs.readFileSync(path.join(root, ".unslop-anything/wiring.json"), "utf8"));
+    const links = record.items.filter((item) => item.kind === "link").map((item) => item.value).sort();
+    assert.deepStrictEqual(links, ["/account", "/home", "/nested-home", "/orders"]);
+
+    fs.writeFileSync(path.join(root, file), source.replace('redirectTo: "/release-notes"', 'theme: "light"'));
+    const unchanged = run(root, ["--check", "."]);
+    assert.strictEqual(unchanged.status, 0, unchanged.stdout + unchanged.stderr);
+
+    fs.writeFileSync(path.join(root, file), source.replace('"/orders"', '"/new-orders"'));
+    const changed = run(root, ["--check", ".", "--json"]);
+    assert.strictEqual(changed.status, 2, changed.stdout + changed.stderr);
+    assert.deepStrictEqual(JSON.parse(changed.stdout).missing.map((item) => item.value), ["/orders"]);
+  });
+});
+
+test("record recognizes aliased Angular Routes imports, not settings types (issue #1801)", () => {
+  const file = "feature.ts";
+  const source = [
+    'import type { Routes as AngularRoutes } from "@angular/router";',
+    'import { provideRouter, type Routes as ChildRoutes } from "@angular/router";',
+    'import type { Routes as SettingsRoutes } from "./settings";',
+    'const redirects: AngularRoutes = [{ path: "", redirectTo: "/orders" }];',
+    'const childRedirects: ChildRoutes = [{ path: "old", redirectTo: "/details" }];',
+    'const settings: SettingsRoutes = [{ redirectTo: "/settings-help" }];',
+    'provideRouter(redirects);',
+  ].join("\n");
+  const settings = [
+    'import type { Routes as AngularRoutes } from "./preferences";',
+    'const routes: AngularRoutes = [{ redirectTo: "/preferences-help" }];',
+  ].join("\n");
+
+  withProject({ [file]: source, "settings.routes.ts": settings }, (root) => {
+    const result = run(root, ["."]);
+    assert.strictEqual(result.status, 0, result.stderr);
+    const record = JSON.parse(fs.readFileSync(path.join(root, ".unslop-anything/wiring.json"), "utf8"));
+    assert.deepStrictEqual(record.items.filter((item) => item.kind === "link").map((item) => item.value).sort(), [
+      "/details", "/orders",
+    ]);
+
+    fs.writeFileSync(path.join(root, file), source.replace('"/orders"', '"/current-orders"'));
+    const check = run(root, ["--check", ".", "--json"]);
+    assert.strictEqual(check.status, 2, check.stdout + check.stderr);
+    assert.deepStrictEqual(JSON.parse(check.stdout).missing.map((item) => item.value), ["/orders"]);
+  });
+});
+
+test("record keeps Angular redirects after division following a member or a newline (issue #1801)", () => {
+  const routes = 'const routes = [{ path: "", redirectTo: "/orders" }];';
+  for (const ratio of ['const ratio = totals.return / count; ', 'const ratio = total\n / count; ']) {
+    assert.deepStrictEqual(values(ratio + routes, "app.routes.ts"), ["link /orders"]);
+  }
 });
 
 test("record reads Nuxt's navigateTo and SvelteKit's goto as links", () => {

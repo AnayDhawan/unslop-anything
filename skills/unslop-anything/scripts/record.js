@@ -415,6 +415,69 @@ function objectLinkValue(value) {
   return first != null && others.every((value) => value === first) ? first : null;
 }
 
+// #1801: stay inside Angular route arrays and their children; an unrelated
+// settings object's redirectTo key is not part of the wiring.
+function angularRedirects(code, file, add) {
+  const spans = new Map();
+  const literals = stringLiterals(code, "js", { skipJsRegex: true, regexSpans: spans });
+  const literalStarts = new Set();
+  for (const lit of literals) {
+    spans.set(lit.start, lit.from + lit.contents.length + Number(Boolean(lit.closed)));
+    if (lit.closed) literalStarts.add(lit.from);
+  }
+
+  const angularSource = /(?:^|[./\\-])(?:routes|routing)(?:\.module)?\.[cm]?[jt]sx?$/.test(file)
+    || literals.some((lit) => lit.contents === "@angular/router");
+  // A local alias counts only if it imports Angular's Routes, not an application type.
+  const routesTypes = new Set(["Routes"]);
+  for (const m of code.matchAll(/\bimport\s+(?:type\s+)?\{([^{}]*)\}\s*from\s*(["'])@angular\/router\2/dg)) {
+    if (!literalStarts.has(m.indices[2][0] + 1)) continue;
+    for (const specifier of m[1].split(",")) {
+      const alias = /^\s*(?:type\s+)?Routes\s+as\s+([A-Za-z_$][\w$]*)\s*$/.exec(specifier);
+      if (alias) routesTypes.add(alias[1]);
+    }
+  }
+
+  const routeArrays = new Set();
+  for (const m of code.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::\s*([A-Za-z_$][\w$]*(?:\s*\[\s*\])?))?\s*=\s*(\[)/dg)) {
+    const type = m[2];
+    const isRoutes = type ? routesTypes.has(type) || /^Route\s*\[\s*\]$/.test(type)
+      : angularSource && /^(?:routes|[\w$]+Routes)$/.test(m[1]);
+    if (isRoutes) routeArrays.add(m.indices[3][0]);
+  }
+  if (angularSource) {
+    for (const m of code.matchAll(/(?<![\w$.])(?:provideRouter|RouterModule\s*\.\s*for(?:Root|Child))\s*\(\s*(\[)/dg)) {
+      routeArrays.add(m.indices[1][0]);
+    }
+  }
+  if (!routeArrays.size) return;
+
+  const children = new Set();
+  for (const m of code.matchAll(/(?<=[{,])\s*(?:children|"children"|'children')\s*:\s*(\[)/dg)) {
+    children.add(m.indices[1][0]);
+  }
+  const links = new Map();
+  for (const m of code.matchAll(/(?<=[{,])\s*(redirectTo|"redirectTo"|'redirectTo')\s*:\s*(["'\x60])([^"'\x60\s{}\\]+)\2(?=\s*(?:as\s+const\s*)?[,}])/dg)) {
+    if (literalStarts.has(m.indices[3][0])) links.set(m.indices[1][0], m[3]);
+  }
+  if (!links.size) return;
+
+  const stack = [];
+  for (let i = 0; i < code.length; i++) {
+    const parent = stack.at(-1);
+    if (parent?.route && links.has(i)) add("link", links.get(i), i);
+    if (spans.has(i)) {
+      i = spans.get(i) - 1;
+      continue;
+    }
+    const ch = code[i];
+    if (ch === "[") stack.push({ close: "]", routeArray: routeArrays.has(i) || (parent?.route && children.has(i)) });
+    else if (ch === "{") stack.push({ close: "}", route: parent?.routeArray });
+    else if (ch === "(") stack.push({ close: ")" });
+    else if (ch === parent?.close) stack.pop();
+  }
+}
+
 function extract(text, file) {
   const stack = stackForFile(file);
   if (!stack) return [];
@@ -472,6 +535,8 @@ function extract(text, file) {
   each(/(?<![\w$.])(?:window\.)?history\s*\.\s*(?:pushState|replaceState)\s*\([^,()]+,[^,()]+,\s*["'`]([^"'`\s]+)["'`]/, (m) => add("link", m[1], m.index));
   each(/(?<![\w$.])window\s*\.\s*open\s*\(\s*["'`]([^"'`\s]+)["'`]/, (m) => add("link", m[1], m.index));
   each(/(?<![\w$])(?:\$?\w*[Rr]outer|navigation|history)\s*\??\.\s*(?:push|replace)\s*\(\s*\{\s*(?:pathname|name)\s*:\s*["'`]([^"'`\s]+)["'`]/, (m) => add("link", m[1], m.index));
+
+  if (stack === "js" && code.includes("redirectTo")) angularRedirects(code, file, add);
 
   // SvelteKit's goto, only where it comes from $app/navigation
   if(/["']\$app\/navigation["']/.test(code)) {
