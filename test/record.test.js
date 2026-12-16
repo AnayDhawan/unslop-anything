@@ -27,6 +27,116 @@ function withProject(files, fn) {
 
 const run = (root, args, script = recordPath) => spawnSync(process.execPath, [script, ...args], { cwd: root, encoding: "utf8" });
 
+test("record uses the effective literal destination of object-valued router links", () => {
+  assert.deepStrictEqual(
+    values(`<nav>
+  <Link to={{ path: "/old", "path": "/new" }} />
+  <Link to={{ pathname: "/old-computed", pathname: routeName }} />
+  <Link to={{ pathname: "/old-shorthand", pathname }} />
+  <Link to={{ pathname: "/old-spread", ...defaults }} />
+  <Link to={{ pathname: "/old-key", [key]: dynamic }} />
+  <Link to={{ ...defaults, pathname: "/explicit" }} />
+</nav>`, "Nav.tsx"),
+    ["link /explicit", "link /new"],
+  );
+});
+
+test("record does not guess destinations from competing link keys or later generator writes", () => {
+  const tsx = `const view = <nav>
+    <Link to={{ name: currentName, path: "/not-a-fallback" }} />
+    <Link to={{ pathname: "/also-ambiguous", path: currentPath }} />
+    <Link to={{ path: "/one-choice", pathname: "/another-choice" }} />
+    <Link to={{ pathname: "/overwritten", *pathname() { yield "next"; } }} />
+    <Link to={{ pathname: "/async-overwritten", async *"pathname"() { yield "next"; } }} />
+    <Link to={{ pathname: "/computed-overwrite", *[key]() { yield "next"; } }} />
+    <Link to={{ *pathname() { yield "next"; }, pathname: "/literal" }} />
+  </nav>;`;
+  assert.deepStrictEqual(values(tsx, "Nav.tsx"), ["link /literal"]);
+  const vue = `<RouterLink :to="{ path: '/maybe', name: activeRoute }" />`;
+  assert.deepStrictEqual(values(vue, "Nav.vue"), []);
+});
+
+test("record sees real JSX in template substitutions without scanning raw template text", () => {
+  const tsx = [
+    'const view = `<Link to={{ path: "/raw" }} /> path: "/raw-route"',
+    '  \\${render(<Link to={{ path: "/escaped" }} />)}',
+    '  ${render(<Link to={{ path: "/rendered" }} />)}',
+    '  ${render(`// translated nested ${render(<Link to={{ path: "/nested" }} />)}`)}',
+    '  ${render(/* <Link to={{ path: "/comment" }} /> */ null)}',
+    '  ${format({ path: "/real-route" })}`;',
+    'const after = /* rendered outside a template */ <Link to={{ path: "/after" }} />;',
+  ].join("\n");
+  assert.deepStrictEqual(values(tsx, "Nav.tsx"), [
+    "link /after", "link /nested", "link /rendered", "route /real-route",
+  ]);
+});
+
+test("record preserves screen routes whose JSX receiver starts with an underscore or dollar sign", () => {
+  const tsx = `const view = <_Stack.Navigator>
+    <_Stack.Screen name="Orders" />
+    <$Stack.Screen name={"Settings"} />
+    {"<$Stack.Screen name='Example' />"}
+  </_Stack.Navigator>;`;
+  assert.deepStrictEqual(values(tsx, "Nav.tsx"), ["route Orders", "route Settings"]);
+});
+
+test("record finds real nested JSX links, not examples written in strings", () => {
+  assert.deepStrictEqual(
+    values(`const example = '<Link to={{ path: "/example" }} />';
+const view = <Layout
+  header={enabled ? <Link to={{ path: "/settings" }}>Settings</Link> : null}
+  footer={'<Link to={{ path: "/example-prop" }} />'}
+  extra={<Card action={<Link href={{ pathname: "/nested" }} />} />}
+/>;
+const real = <Link to={{ path: "/real" }} />;`, "Nav.tsx"),
+    ["link /nested", "link /real", "link /settings"],
+  );
+});
+
+test("record visits JSX in every braced prop, including links surrounded by quoted prose", () => {
+  const source = `const view = <Layout
+  first={<Card extra={<Link href={{ pathname: "/first" }} />} />}
+  title="<Link href={{ pathname: '/fake-attribute' }} />"
+  second={<p>Open "<Link to={{ path: '/second' }}>Settings</Link>" now.</p>}
+  third={enabled && <><Link to={{ name: 'third' }} /></>}
+  example={'<Link to={{ path: "/fake-string" }} />'}
+/>;`;
+  assert.deepStrictEqual(values(source, "Nav.tsx"), ["link /first", "link /second", "link third"]);
+});
+
+test("record skips regex text when finding JavaScript routes and JSX tags", () => {
+  const js = `const re = /'/; const routes = [{ path: "/real" }]; const fake = /path: "fake"/;`;
+  assert.deepStrictEqual(values(js, "router.js"), ["route /real"]);
+  const tsx = `const re = /['"}]/; const view = <Link to={{ path: '/real' }} />;`;
+  assert.deepStrictEqual(values(tsx, "Nav.tsx"), ["link /real"]);
+});
+
+test("record ignores regex braces in object-valued link expressions", () => {
+  const vue = `<RouterLink :to="{ path: '/vue', query: { q: /[}]/.source } }" />`;
+  assert.deepStrictEqual(values(vue, "Nav.vue"), ["link /vue"]);
+  const tsx = `const view = <Link to={{ path: '/jsx', query: { q: /}/.source, n: 6 / 3 } }} />;`;
+  assert.deepStrictEqual(values(tsx, "Nav.tsx"), ["link /jsx"]);
+});
+
+test("record does not treat computed link object paths as route definitions", () => {
+  assert.deepStrictEqual(
+    values(`<nav>
+  <Link to={enabled ? { path: "/a" } : { path: "/b" }} />
+  <Link to={wrap({ path: "/c" })} />
+</nav>
+const routes = [{ path: "/real" }];`, "Nav.tsx"),
+    ["route /real"],
+  );
+  assert.deepStrictEqual(
+    values(`<template>
+  <RouterLink :to="enabled ? { path: '/a' } : { path: '/b' }" />
+  <RouterLink v-bind:href="wrap({ path: '/c' })" />
+</template>
+<script>const routes = [{ path: '/real' }];</script>`, "Nav.vue"),
+    ["route /real"],
+  );
+});
+
 test("record reads links, fields, handlers, test ids, ids and routes in web markup and components", () => {
   assert.deepStrictEqual(
     values('<button onclick="toggle()">x</button>\n<a href="/x" data-testid="nav-x" @click.prevent="go(1)">y</a>\n<input name="email" id="e">\n', "a.html"),
@@ -35,6 +145,31 @@ test("record reads links, fields, handlers, test ids, ids and routes in web mark
   assert.deepStrictEqual(
     values('<Button onClick={() => save(id)} testID="save">Save</Button>\n<Route path="/orders" element={<Orders />} />\nrouter.push("/home");\n<input {...register("city")} />\n', "a.tsx"),
     ["field city", "handler onClick save", "link /home", "route /orders", "testid save"],
+  );
+  // #1774: preserve static link targets in Vue and JSX route objects, not nested or computed keys.
+  assert.deepStrictEqual(
+    values(`<template>
+  <RouterLink :to="{ name: 'orders' }">Orders</RouterLink>
+  <RouterLink v-bind:to="{ query: { name: 'wrong' }, path: '/about' }">About</RouterLink>
+  <RouterLink to="/help">Help</RouterLink>
+  <RouterLink :href='{ "path": "/contact" }'>Contact</RouterLink>
+  <RouterLink :to="{ name: routeName, query: { path: '/ignored' } }">Dynamic</RouterLink>
+  <RouterLink data-to="{ name: 'not-a-link' }">Other</RouterLink>
+</template>`, "Nav.vue"),
+    ["link /about", "link /contact", "link /help", "link orders"],
+  );
+  assert.deepStrictEqual(
+    values(`<nav>
+  <Link href={{ pathname: "/pricing", query: { plan: "pro" } }}>Pricing</Link>
+  <Link to={{ pathname: "/cart" }}>Cart</Link>
+  <Link href="/blog">Blog</Link>
+  <Link href={{ pathname: "/users/" + id }}>Dynamic</Link>
+  <Link href={{ query: { pathname: "/ignored" } }}>Nested</Link>
+  <Link href={{ pathname: "/ignored", } || { pathname: "/also-ignored" }}>Not a literal object</Link>
+  <Link href={enabled ? { pathname: "/ignored" } : fallback}>Conditional</Link>
+</nav>
+const routes = [{ path: "/real-route" }];`, "Nav.tsx"),
+    ["link /blog", "link /cart", "link /pricing", "route /real-route"],
   );
   // #1626: a leading preventDefault()/stopPropagation() on the parameter names the call after it.
   assert.deepStrictEqual(
