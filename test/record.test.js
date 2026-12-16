@@ -458,10 +458,29 @@ test("record reads native handlers, test tags and routes", () => {
     values('loginButton.addTarget(self, action: #selector(logIn), for: .touchUpInside)\nforgotButton.addTarget(self, action: #selector(resetPassword(_:)), for: .touchUpInside)\nsignUp.addTarget(self, action:#selector( self.logIn ), for: .touchUpInside)\nnavigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .save, target: self, action: #selector(LoginViewController.save(_:)))\nlet close = Button(action: dismiss) { Text("Close") }\nlet unused = #selector(other)\n', "LoginViewController.swift"),
     ["handler action dismiss", "handler action logIn", "handler action logIn", "handler action resetPassword", "handler action save"],
   );
-  // an Android XML layout's own view ids and android:onClick methods; a referenced id is not saved (issue #1636)
+  // Android XML records declared view ids, plain methods and data binding handlers (issues #1636, #1776).
   assert.deepStrictEqual(
-    values('<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android">\n    <EditText android:id="@+id/email" android:hint="Email" />\n    <Button android:id="@+id/login_button" android:onClick="onLogin" android:text="Log in" />\n    <TextView android:id = "@id/title" app:layout_constraintTop_toBottomOf="@id/email" tools:onClick="nope" />\n    <ListView android:id="@android:id/list" />\n    <!-- <Button android:id="@+id/old" /> -->\n</LinearLayout>\n', "res/layout/activity_login.xml"),
-    ["handler android:onClick onLogin", "id email", "id login_button", "id title"],
+    values(`<layout xmlns:android="http://schemas.android.com/apk/res/android">
+    <LinearLayout>
+        <EditText android:id="@+id/email" android:hint="Email" />
+        <Button android:id="@+id/login_button" android:onClick="@{() -> viewModel.logIn()}" />
+        <Button android:id="@+id/sign_up" android:onClick='@{viewModel::onSignUp}' />
+        <Button android:onClick="@{ (view) -&gt; viewModel.onDetails(view.getId(), &quot;(&quot;) }" />
+        <Button android:onClick="@{view -&gt; viewModel.onBare(view)}" />
+        <Button android:onClick="@{() -&gt; viewModel.save(&#34;(&#34;)}" />
+        <Button android:onClick="@{() -&gt; viewModel.saveHex(&#x22;(&#x22;)}" />
+        <Button android:onClick="@{&#32;view -&gt; viewModel.onRetry(view)&#32;}" />
+        <Button android:onClick="@{&#x20;viewModel::onReset&#x9;}" />
+        <Button android:id="@+id/help" android:onClick="openHelp" />
+        <Button android:onClick="@{() -> viewModel.show() ? viewModel.open() : void}" />
+        <Button android:onClick="@{viewModel.clickEnabled}" />
+        <TextView android:id = "@id/title" app:layout_constraintTop_toBottomOf="@id/email" tools:onClick="@{viewModel::nope}" />
+        <ListView android:id="@android:id/list" />
+        <!-- <Button android:id="@+id/old" android:onClick="@{() -> viewModel.obsolete()}" /> -->
+    </LinearLayout>
+</layout>
+`, "res/layout/activity_login.xml"),
+    ["handler android:onClick openHelp", "handler android:onClick viewModel.logIn", "handler android:onClick viewModel.onBare", "handler android:onClick viewModel.onDetails", "handler android:onClick viewModel.onRetry", "handler android:onClick viewModel.save", "handler android:onClick viewModel.saveHex", "handler android:onClick viewModel::onReset", "handler android:onClick viewModel::onSignUp", "id email", "id help", "id login_button", "id sign_up", "id title"],
   );
   assert.deepStrictEqual(values('ElevatedButton(onPressed: _submit, key: Key("submit"), child: Text("Go"))\nGoRoute(path: "/home")\n', "a.dart"), ["handler onPressed _submit", "route /home", "testid submit"]);
   // Flutter's named route table: the map's own string keys, not strings inside a builder (issue #1634)
@@ -606,6 +625,29 @@ test("record reads the fields form libraries name: Controller, FormField, Field 
   const started = Date.now();
   for (const src of ["<Controller ".repeat(100000), "<Form.Item " + "a".repeat(500000), "<FieldLabel name=".repeat(50000)]) extract(src, "a.tsx");
   assert.ok(Date.now() - started < 2000, "hostile form tags should not stall record");
+});
+
+test("record reads Android click attributes, not examples in layout text (issue #1776)", () => {
+  const file = "res/layout/activity_help.xml";
+  const xml = `<layout xmlns:android="http://schemas.android.com/apk/res/android">
+    <Button android:onClick="openHelp" />
+    <Button android:onClick="@{viewModel::onSupport}" />
+    <Button android:onClick='&#64;&#x7b;viewModel::onSupport&#125;' />
+    <TextView android:contentDescription="Example: android:onClick='@{viewModel::example}'" />
+  </layout>`;
+
+  withProject({ [file]: xml }, (root) => {
+    const result = run(root, ["."]);
+    assert.strictEqual(result.status, 0, result.stderr);
+    const record = JSON.parse(fs.readFileSync(path.join(root, ".unslop-anything/wiring.json"), "utf8"));
+    assert.deepStrictEqual(record.items.filter((item) => item.kind === "handler").map((item) => item.value).sort(), [
+      "android:onClick openHelp", "android:onClick viewModel::onSupport", "android:onClick viewModel::onSupport",
+    ]);
+
+    fs.writeFileSync(path.join(root, file), xml.replace(/Example: [^"]+/, "Example of a click listener"));
+    const check = run(root, ["--check", "."]);
+    assert.strictEqual(check.status, 0, check.stdout + check.stderr);
+  });
 });
 
 test("record skips comments and interpolated values", () => {
