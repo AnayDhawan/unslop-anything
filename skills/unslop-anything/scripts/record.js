@@ -366,6 +366,39 @@ function extract(text, file) {
         if (name && !/^(?:true|false|null|nil)$/.test(name)) add("handler", `${m[1]} ${name}`, m.index);
       });
     }
+    // #1772: an Android View wires its buttons with setOnClickListener and setOnLongClickListener,
+    // a trailing lambda ({ v -> viewModel.logIn() }), a lambda or SAM constructor in the parentheses
+    // (({ v -> ... }), (View.OnClickListener { ... })) or a listener argument ((::openSignUp)).
+    // Braces are paired once, as for .onSubmit, so unclosed lambdas don't rescan each other. String
+    // contents are masked first, as for Flutter's route table, so a listener named in a string is not
+    // read and a brace in a string doesn't move a lambda's end.
+    if (stack === "kotlin" && /setOn(?:Long)?ClickListener/.test(code)) {
+      const masked = code.split("");
+      for (const lit of stringLiterals(code, "kotlin")) {
+        const end = lit.closed ? lit.from + lit.contents.length + (lit.from - lit.start) : lit.from + lit.contents.length;
+        for (let k = lit.start; k < end; k++) if (masked[k] !== "\n") masked[k] = " ";
+      }
+      const text = masked.join("");
+      const ends = braceEnds(text);
+      const listener = /\.\s*(setOnClickListener|setOnLongClickListener)\s*(?=[{(])/g;
+      for (let m; (m = listener.exec(text)); ) {
+        const at = m.index + m[0].length;
+        let open = at;
+        if (text[at] === "(") {
+          const lambda = /^\(\s*(?:[A-Z][\w.]*\s*)?(?=\{)/.exec(text.slice(at, at + 200));
+          if (lambda) open = at + lambda[0].length;
+        }
+        let value;
+        if (text[open] === "{") {
+          const end = ends.get(open);
+          value = end === undefined ? null : text.slice(open + 1, end).replace(/^\s*(?:[A-Za-z_]\w*\s*(?::\s*[\w.?]+\s*)?(?:,\s*[A-Za-z_]\w*\s*(?::\s*[\w.?]+\s*)?)*)?->/, "");
+        } else {
+          value = valueAfter(text, at + 1);
+        }
+        const name = value == null ? null : callee(value);
+        if (name && !/^(?:true|false|null|this)$/.test(name)) add("handler", `${m[1]} ${name}`, m.index);
+      }
+    }
   }
 
   // #1411: SwiftUI's Button("Save") { ... } and Button { ... } label: pass the action as a trailing closure
