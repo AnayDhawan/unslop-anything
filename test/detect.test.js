@@ -12939,6 +12939,10 @@ test("decorative-blob flags plain CSS blobs in stylesheets and style blocks (iss
 }
 `;
   assert.deepStrictEqual(blob(cssBlob, "hero.css"), ["decorative-blob"]);
+  assert.deepStrictEqual(blob(`<style jsx>{\`\n${cssBlob}\`}</style>`, "Hero.tsx"), ["decorative-blob"]);
+  assert.deepStrictEqual(blob(`const Blob = styled.div\`\n${cssBlob.slice(cssBlob.indexOf("{") + 1, cssBlob.lastIndexOf("}"))}\`;`, "Blob.tsx"), ["decorative-blob"]);
+  assert.deepStrictEqual(blob(`<style jsx>{\`\n${cssBlob.replace("#7c3aed", "#e5e7eb")}\`}</style>`, "Hero.tsx"), []);
+  assert.deepStrictEqual(blob(`<style jsx>{\`\n${cssBlob.replace("filter: blur", "backdrop-filter: blur")}\`}</style>`, "Hero.tsx"), []);
   assert.deepStrictEqual(blob(cssBlob.replace("80px", "3rem"), "hero.css"), ["decorative-blob"]);
   assert.deepStrictEqual(blob(cssBlob.replace("80px", "2rem"), "hero.css"), []);
   assert.deepStrictEqual(blob(cssBlob.replace("80px", "var(--blur-3xl)"), "hero.css"), ["decorative-blob"]);
@@ -12994,10 +12998,26 @@ const title = "Hero";
   assert.deepStrictEqual(blob(`.blob { position: absolute; border-radius: 50%; filter: blur(80px); background: #e5e7eb; }\n`, "a.css"), []);
   assert.deepStrictEqual(blob(`.blob { position: absolute; border-radius: 8px; filter: blur(80px); background: #7c3aed; }\n`, "a.css"), []);
   assert.deepStrictEqual(blob(`.blob { border-radius: 50%; filter: blur(80px); background: #7c3aed; }\n`, "a.css"), []);
-  // A Tailwind @apply line is the same class list as a class string (issue #1570).
-  const applyBlob = (classes) => `.hero-glow {\n  @apply ${classes};\n}\n`;
+  // CSS comments, ordinary JS strings, generics/.attrs(), interpolations, and hit line inside template body.
+  assert.deepStrictEqual(blob(`/*\n.blob { position: absolute; border-radius: 50%; filter: blur(80px); background: #7c3aed; }\n*/\n`, "a.css"), []);
+  assert.deepStrictEqual(blob(`const ex = "styled.div\`position: absolute; border-radius: 50%; filter: blur(80px); background: #7c3aed;\`";\n`, "Ex.tsx"), []);
+  assert.deepStrictEqual(blob(`const B = styled.div\`position: absolute; border-radius: 50%; filter: blur(\${blurAmount}); background: #7c3aed;\`;\n`, "Ex.tsx"), []);
   const lines = (src, file) =>
     scanSource(src, file, { kind: "web" }).filter((f) => f.rule === "decorative-blob").map((f) => f.line);
+  assert.deepStrictEqual(
+    lines(`const B = styled.div.attrs({ "aria-hidden": true })<{ $hue: string }>\`\n  position: \${\`absolute\`};\n  position: absolute;\n  border-radius: 50%;\n  filter: blur(80px);\n  background: #7c3aed;\n\`;\n`, "Blob.tsx"),
+    [2],
+  );
+  assert.deepStrictEqual(
+    lines(`const hasTick = (s: string) => /\`/.test(s);\nconst B = styled.div\`\n  position: absolute;\n  border-radius: 50%;\n  filter: blur(80px);\n  background: #7c3aed;\n\`;\n`, "RegexBefore.tsx"),
+    [3],
+  );
+  assert.deepStrictEqual(
+    lines(`const cls = \`hero \${css\`\n  position: absolute;\n  border-radius: 50%;\n  filter: blur(80px);\n  background: #7c3aed;\n\`}\`;\n`, "NestedCss.tsx"),
+    [2],
+  );
+  // A Tailwind @apply line is the same class list as a class string (issue #1570).
+  const applyBlob = (classes) => `.hero-glow {\n  @apply ${classes};\n}\n`;
   assert.deepStrictEqual(
     lines(applyBlob("absolute -top-24 left-1/2 -z-10 h-96 w-96 rounded-full bg-purple-500 opacity-30 blur-3xl"), "app.css"),
     [2],
