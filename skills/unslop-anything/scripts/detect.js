@@ -7542,7 +7542,10 @@ const rules = [
         if (quotedIdx < quoted.length && m.index >= quoted[quotedIdx][0]) continue;
         if (budget.spent > SCAN_BUDGET) break;
         const end = budgetedTagEnd(code, m.index + m[0].length, budget);
-        const tag = code.slice(m.index, end === -1 ? undefined : end);
+        // An unclosed tag makes the walk run to the end of the file, and the next unclosed tag
+        // starts again: a file of them is quadratic. The scan stops after one such walk.
+        if (end === -1) break;
+        const tag = code.slice(m.index, end);
         // Only this element's own attributes: a nested element inside {...} is checked on its own.
         let top = m[0];
         let quoteStart = -1;
