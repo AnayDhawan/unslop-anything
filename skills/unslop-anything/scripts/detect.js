@@ -10598,6 +10598,27 @@ function scanSource(text, file, options = {}) {
   return findings;
 }
 
+// A global reduced-motion reset (issue #1891). Modern CSS resets put one
+// @media (prefers-reduced-motion: reduce) block in the entry stylesheet: a rule
+// on every element (*) that sets animation-duration near zero with !important.
+// It covers every animation in the project, so reduced-motion, which reads one
+// file at a time, has to look for it first. A partial reset does not count: no
+// universal selector, no !important, or a duration a person can still see.
+function globalReducedMotionReset(text) {
+  const code = blankComments(text, "css");
+  for (const media of matches(/@media\b[^{};]*\bprefers-reduced-motion\s*:\s*reduce\b[^{};]*\{/i, code)) {
+    const open = media.index + media[0].length - 1;
+    const body = code.slice(open + 1, closeOf(code, open) - 1);
+    for (const rule of matches(/([^{}]+)\{([^{}]*)\}/, body)) {
+      if (!rule[1].split(",").some((selector) => selector.trim() === "*")) continue;
+      for (const d of matches(/\banimation-duration\s*:\s*(\d*\.?\d+)(ms|s)\s*!\s*important\b/i, rule[2])) {
+        if (Number(d[1]) * (d[2].toLowerCase() === "s" ? 1000 : 1) <= 1) return true;
+      }
+    }
+  }
+  return false;
+}
+
 function scan(targets, opts = {}) {
   const findings = [];
   const unreadable = [];
@@ -10624,9 +10645,19 @@ function scan(targets, opts = {}) {
     const config = loadConfig(isDirectory ? root : path.dirname(root));
     const ignoreRules = [...config.ignoreRules, ...(opts.ignoreRules || [])];
     const unreadableDirs = [];
-    for (const file of walk(root, opts, [], unreadableDirs)) {
+    const files = walk(root, opts, [], unreadableDirs).filter((file) => !ignoredPath(file, config, resolved(file)));
+    // A stylesheet in this target with a global reduced-motion reset covers every file (#1891).
+    if (!ignoreRules.includes("reduced-motion") && files.some((file) => {
+      if (stackForFile(file) !== "css") return false;
+      try {
+        const text = fs.readFileSync(file, "utf8");
+        return text.length <= MAX_FILE_CHARS && globalReducedMotionReset(text);
+      } catch {
+        return false;
+      }
+    })) ignoreRules.push("reduced-motion");
+    for (const file of files) {
       const real = resolved(file);
-      if (ignoredPath(file, config, real)) continue;
       const rel = display(file, real);
       let text;
       try {
