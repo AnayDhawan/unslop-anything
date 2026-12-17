@@ -8295,7 +8295,8 @@ const rules = [
       // A form item that carries its label as a prop labels the field inside it: antd's
       // <Form.Item label="Email">, Element's <el-form-item label>, Ant Design Vue's
       // <a-form-item>, Naive UI's <n-form-item> and TDesign's <t-form-item> (issue #963).
-      const formItems = /<(Form\.Item|FormItem|el-form-item|ElFormItem|a-form-item|AFormItem|n-form-item|NFormItem|t-form-item|TFormItem)(?=[\s/>])/g;
+      // Fluent UI v9's <Field label="Name"> links its label to the control inside the same way (issue #1878).
+      const formItems = /<(Form\.Item|FormItem|Field|el-form-item|ElFormItem|a-form-item|AFormItem|n-form-item|NFormItem|t-form-item|TFormItem)(?=[\s/>])/g;
       // #1765: these value controls make a bound wrapper label ambiguous, but they
       // are not themselves placeholder-only text fields.
       const vueControls = String.raw`(?:el|a|n|t)-(?:select|date-picker|time-picker|input-number|cascader|switch|checkbox(?:-group)?|radio(?:-group)?|slider)|(?:El|A|N|T)(?:Select|DatePicker|TimePicker|InputNumber|Cascader|Switch|Checkbox(?:Group)?|Radio(?:Group)?|Slider)`;
@@ -8322,7 +8323,10 @@ const rules = [
           // A shared label for a group (or a nested form item) does not name each control.
           const body = code.slice(tagClose + 1, close);
           const fields = matches(boundFormFields, body);
-          if (fields.next().done || !fields.next().done || !matches(formItems, body).next().done) continue;
+          if (fields.next().done || !fields.next().done) continue;
+          // A self-closing <Field /> is the control itself, not a nested form item (issue #1878).
+          const nested = [...matches(formItems, body)].some((f) => fieldBudget.spent > SCAN_BUDGET || body[budgetedTagEnd(body, f.index + f[0].length, fieldBudget) - 1] !== "/");
+          if (nested) continue;
         }
         wrapped.push([m.index, close]);
       }
