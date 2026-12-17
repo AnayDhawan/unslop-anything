@@ -10634,6 +10634,54 @@ function scanSource(text, file, options = {}) {
   return findings;
 }
 
+// A global reduced-motion reset (issue #1891). Modern CSS resets put one
+// @media (prefers-reduced-motion: reduce) block in the entry stylesheet: a rule
+// on every element (*) that sets animation-duration near zero with !important.
+// It covers every animation in the project, so reduced-motion, which reads one
+// file at a time, has to look for it first. Only a reset that covers everyone
+// who asks for reduced motion counts:
+// - the @media sits at the top level and its whole condition is the feature
+//   (optionally "all and" / "screen and"); "not ...", a list, or an extra
+//   condition such as a width covers only some of those users
+// - the rule is a direct child of that @media, so no parent selector narrows *
+// - its last important animation-duration or animation declaration is a
+//   duration of 1ms or less, so a later override does not slip through
+// Comments and strings are blanked first, so quoted CSS text never counts.
+const CSS_SPACE = /^[ \t\n\r\f]+|[ \t\n\r\f]+$/g;
+
+function topLevelBlocks(code, from, to) {
+  const blocks = [];
+  let start = from;
+  for (let i = from; i < to; i++) {
+    if (code[i] === "}" || code[i] === ";") start = i + 1;
+    else if (code[i] === "{") {
+      const close = closeOf(code, i);
+      blocks.push({ prelude: code.slice(start, i), open: i, close });
+      i = close - 1;
+      start = close;
+    }
+  }
+  return blocks;
+}
+
+function globalReducedMotionReset(text) {
+  const code = blankLiterals(blankComments(text, "css"), "css");
+  const condition = /^@media[ \t\n\r\f]+(?:(?:only[ \t\n\r\f]+)?(?:all|screen)[ \t\n\r\f]+and[ \t\n\r\f]+)?\([ \t\n\r\f]*prefers-reduced-motion[ \t\n\r\f]*:[ \t\n\r\f]*reduce[ \t\n\r\f]*\)$/i;
+  for (const media of topLevelBlocks(code, 0, code.length)) {
+    if (!condition.test(media.prelude.replace(CSS_SPACE, ""))) continue;
+    for (const rule of topLevelBlocks(code, media.open + 1, media.close - 1)) {
+      if (!rule.prelude.split(",").some((selector) => selector.replace(CSS_SPACE, "") === "*")) continue;
+      const body = code.slice(rule.open + 1, rule.close - 1);
+      if (body.includes("{")) continue;
+      let last;
+      for (const d of matches(/(?<![\w-])animation(-duration)?[ \t\n\r\f]*:([^;]*)!\s*important\b/i, body)) last = d;
+      const duration = last && last[1] && /^[ \t\n\r\f]*(\d*\.?\d+)(ms|s)[ \t\n\r\f]*$/i.exec(last[2]);
+      if (duration && Number(duration[1]) * (duration[2].toLowerCase() === "s" ? 1000 : 1) <= 1) return true;
+    }
+  }
+  return false;
+}
+
 function scan(targets, opts = {}) {
   const findings = [];
   const unreadable = [];
@@ -10660,9 +10708,19 @@ function scan(targets, opts = {}) {
     const config = loadConfig(isDirectory ? root : path.dirname(root));
     const ignoreRules = [...config.ignoreRules, ...(opts.ignoreRules || [])];
     const unreadableDirs = [];
-    for (const file of walk(root, opts, [], unreadableDirs)) {
+    const files = walk(root, opts, [], unreadableDirs).filter((file) => !ignoredPath(file, config, resolved(file)));
+    // A stylesheet in this target with a global reduced-motion reset covers every file (#1891).
+    if (!ignoreRules.includes("reduced-motion") && files.some((file) => {
+      if (stackForFile(file) !== "css") return false;
+      try {
+        const text = fs.readFileSync(file, "utf8");
+        return text.length <= MAX_FILE_CHARS && globalReducedMotionReset(text);
+      } catch {
+        return false;
+      }
+    })) ignoreRules.push("reduced-motion");
+    for (const file of files) {
       const real = resolved(file);
-      if (ignoredPath(file, config, real)) continue;
       const rel = display(file, real);
       let text;
       try {
